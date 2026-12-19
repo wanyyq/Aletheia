@@ -193,6 +193,8 @@ export interface QuestionStat {
   required: boolean
   maxSelections: number | null
   answeredCount: number
+  unansweredCount?: number
+  answeredPercent?: number
   options?: OptionStat[]
 }
 
@@ -201,6 +203,10 @@ export interface StatsResponse {
   totals: {
     responses: number
     avgDurationMs: number | null
+    minDurationMs?: number | null
+    maxDurationMs?: number | null
+    medianDurationMs?: number | null
+    durationBuckets?: { label: string; count: number }[]
     firstAt: number | null
     lastAt: number | null
     timeline?: { start: number; count: number }[]

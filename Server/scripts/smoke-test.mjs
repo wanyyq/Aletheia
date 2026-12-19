@@ -10,6 +10,7 @@ process.env.ADMIN_PASSWORD = "SmokeTest-Pass-123"
 process.env.APP_SECRET = "smoke-test-secret-0123456789abcdef0123456789"
 process.env.MIN_VERIFY_MS = "0"
 process.env.MIN_SUBMIT_MS = "0"
+process.env.MIN_PER_QUESTION_MS = "0"
 process.env.POW_DIFFICULTY = "1"
 process.env.COOKIE_SECURE = "false"
 process.env.PUBLIC_VOTE_BASE_URL = "https://vote.example.test"
@@ -397,11 +398,21 @@ try {
       check("提交有效答卷成功", okSubmit.res.status === 200 && okSubmit.json?.ok === true, okSubmit.json)
     }
     {
-      const reuse = await request(`/api/public/surveys/${firstPublicId}/submit`, {
-        method: "POST",
-        body: { deviceId: deviceA, pass: ok.json.pass, answers: validAnswers },
-      })
-      check("通行证一次性，重复使用被拒绝", reuse.res.status === 403 && reuse.json?.code === "PASS_INVALID")
+    const reuse = await request(`/api/public/surveys/${firstPublicId}/submit`, {
+      method: "POST",
+      body: { deviceId: deviceA, pass: ok.json.pass, answers: validAnswers },
+    })
+    check("通行证一次性，重复使用被拒绝", reuse.res.status === 403 && reuse.json?.code === "PASS_INVALID")
+    const statusA = await request(
+      `/api/public/surveys/${firstPublicId}/status?deviceId=${encodeURIComponent(deviceA)}`
+    )
+    check("已提交设备状态查询返回 submitted=true", statusA.res.status === 200 && statusA.json?.submitted === true)
+    const statusFresh = await request(
+      `/api/public/surveys/${firstPublicId}/status?deviceId=${encodeURIComponent("z".repeat(32))}`
+    )
+    check("未提交设备状态查询返回 submitted=false", statusFresh.res.status === 200 && statusFresh.json?.submitted === false)
+    const statusBad = await request(`/api/public/surveys/${firstPublicId}/status?deviceId=bad`)
+    check("非法设备标识状态查询被拒绝", statusBad.res.status === 400)
     }
   }
 
@@ -474,6 +485,12 @@ try {
     })
     check("统计接口 200", r.res.status === 200)
     check("统计答卷总数正确", r.json?.totals?.responses === 3)
+    check(
+      "统计包含趋势与用时分布",
+      Array.isArray(r.json?.totals?.timeline) &&
+        Array.isArray(r.json?.totals?.durationBuckets) &&
+        r.json?.questions?.every((q) => typeof q.answeredPercent === "number")
+    )
     const singleStat = r.json?.questions?.find((q) => q.type === "single")
     check("单选计数正确", singleStat?.options?.map((o) => o.count).join(",") === "1,1,1", singleStat?.options)
     const multiStat = r.json?.questions?.find((q) => q.type === "multiple")
@@ -816,6 +833,21 @@ try {
         otherImport.json?.questions?.[0]?.options?.[2]?.allowInput === true &&
         otherImport.json?.questions?.[0]?.options?.[0]?.allowInput === false,
       otherImport.json
+    )
+    const updatedDraft = await request(`/api/admin/surveys/${otherDraftId}`, {
+      method: "PUT",
+      ...adminOpts(),
+      body: {
+        ...otherPayload,
+        questions: [{ ...otherPayload.questions[0], otherOptionIndex: 1 }],
+      },
+    })
+    check(
+      "编辑草稿可保存其他选项变更",
+      updatedDraft.res.status === 200 &&
+        updatedDraft.json?.questions?.[0]?.options?.[1]?.allowInput === true &&
+        updatedDraft.json?.questions?.[0]?.options?.[2]?.allowInput === false,
+      updatedDraft.json
     )
   }
 

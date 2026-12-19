@@ -261,6 +261,10 @@ button {
   outline-offset: 2px;
 }
 
+.duo-btn:hover:not(:disabled) {
+  filter: brightness(1.03);
+}
+
 .duo-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -371,6 +375,19 @@ button {
   height: 4px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.35);
+  animation: progress-shine 2.4s ease-in-out infinite;
+}
+
+@keyframes progress-shine {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: translateX(-6%);
+  }
+  50% {
+    opacity: 0.9;
+    transform: translateX(6%);
+  }
 }
 
 /* ================= 题目 ================= */
@@ -467,7 +484,8 @@ button {
   cursor: pointer;
   user-select: none;
   box-shadow: 0 3px 0 var(--duo-gray);
-  transition: transform 0.08s ease, box-shadow 0.08s ease, border-color 0.12s ease, background-color 0.12s ease;
+  transition: transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.12s ease,
+    border-color 0.14s ease, background-color 0.14s ease;
 }
 
 .opt:hover {
@@ -524,6 +542,39 @@ button {
 
 .opt.selected .opt-mark::after {
   transform: rotate(-45deg) scale(1);
+}
+
+.opt.selected .opt-mark {
+  animation: pop-in 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.opt-mark.opt-letter {
+  border-radius: 50%;
+  color: var(--text-gray);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.opt-mark.opt-letter::after {
+  display: none;
+}
+
+.opt.selected .opt-mark.opt-letter {
+  color: #ffffff;
+}
+
+@keyframes pop-in {
+  0% {
+    transform: scale(0.78);
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 .opt-text {
@@ -680,6 +731,7 @@ button {
 
 .tile.selected .tile-badge {
   display: flex;
+  animation: pop-in 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .verify-status {
@@ -733,6 +785,24 @@ button {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+.success-svg circle {
+  stroke-dasharray: 170;
+  stroke-dashoffset: 170;
+  animation: draw-stroke 0.55s ease-out forwards;
+}
+
+.success-svg path {
+  stroke-dasharray: 60;
+  stroke-dashoffset: 60;
+  animation: draw-stroke 0.45s ease-out 0.24s forwards;
+}
+
+@keyframes draw-stroke {
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 .success-title {
@@ -806,6 +876,96 @@ button {
   display: none !important;
 }
 
+body.modal-open {
+  overflow: hidden;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
+  background: rgba(35, 35, 35, 0.5);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 380px;
+  max-height: min(80vh, 560px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 24px 20px 20px;
+  background: #ffffff;
+  border: 2px solid var(--duo-gray);
+  border-radius: 22px;
+  box-shadow: 0 10px 0 rgba(60, 60, 60, 0.12);
+  text-align: center;
+}
+
+.modal-icon {
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 26px;
+  font-weight: 900;
+  margin-bottom: 2px;
+}
+
+.modal-icon-warn {
+  background: #fff4e5;
+  color: var(--duo-orange);
+}
+
+.modal-icon-info {
+  background: var(--duo-blue-soft);
+  color: var(--duo-blue-dark);
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text-dark);
+  line-height: 1.35;
+}
+
+.modal-message {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: #555555;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.modal-actions {
+  width: 100%;
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.modal-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  padding: 11px 12px;
+  font-size: 14px;
+  letter-spacing: 0.2px;
+}
+
 .hp {
   position: absolute;
   left: -9999px;
@@ -849,5 +1009,10 @@ button {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .success-svg circle,
+  .success-svg path {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
   }
 }

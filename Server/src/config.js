@@ -112,6 +112,7 @@ export const config = Object.freeze({
   powDifficulty: int("POW_DIFFICULTY", 3, 1, 5),
   minVerifyMs: int("MIN_VERIFY_MS", 600, 0, 10_000),
   minSubmitMs: int("MIN_SUBMIT_MS", 600, 0, 60_000),
+  minPerQuestionMs: int("MIN_PER_QUESTION_MS", 1000, 0, 60_000),
   challengeMaxAttempts: 5,
 
   rate: {

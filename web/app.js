@@ -135,12 +135,12 @@
 
   function animateIn(node, direction) {
     if (!gsap || reduceMotion) return
-    var x = direction === "back" ? -22 : direction === "forward" ? 22 : 0
-    var y = direction === "forward" || direction === "back" ? 0 : 12
+    var x = direction === "back" ? -26 : direction === "forward" ? 26 : 0
+    var y = direction === "forward" || direction === "back" ? 0 : 16
     gsap.fromTo(
       node,
-      { opacity: 0, x: x, y: y },
-      { opacity: 1, x: 0, y: 0, duration: 0.3, ease: "power2.out", clearProps: "transform" }
+      { opacity: 0, x: x, y: y, scale: 0.992 },
+      { opacity: 1, x: 0, y: 0, scale: 1, duration: 0.4, ease: "power3.out", clearProps: "transform" }
     )
   }
 
@@ -148,8 +148,27 @@
     if (!gsap || reduceMotion || !node) return
     gsap.fromTo(
       node,
-      { scale: 0.94 },
-      { scale: 1, duration: 0.24, ease: "back.out(2.2)", clearProps: "transform" }
+      { scale: 0.95 },
+      { scale: 1, duration: 0.3, ease: "back.out(2.6)", clearProps: "transform" }
+    )
+  }
+
+  function animateQuestionContent(card) {
+    if (!gsap || reduceMotion) return
+    var items = card.querySelectorAll(".q-meta, .q-title, .q-desc, .q-answer, .q-hint, .btn-row")
+    if (!items.length) return
+    gsap.fromTo(
+      items,
+      { opacity: 0, y: 14 },
+      {
+        opacity: 1,
+        y: 0,
+        duration: 0.34,
+        ease: "power3.out",
+        stagger: 0.05,
+        delay: 0.06,
+        clearProps: "opacity,transform",
+      }
     )
   }
 
@@ -176,6 +195,119 @@
     } catch (e) {
       // ignore
     }
+  }
+
+  var modalSeed = 0
+  function openModal(options) {
+    var opts = options || {}
+    var actions =
+      Array.isArray(opts.actions) && opts.actions.length > 0
+        ? opts.actions
+        : [{ label: "知道了", kind: "primary" }]
+    var titleId = "aletheia-modal-title-" + ++modalSeed
+    var card = h(
+      "div",
+      { class: "modal-card", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId },
+      h("div", {
+        class: "modal-icon " + (opts.kind === "info" ? "modal-icon-info" : "modal-icon-warn"),
+        text: opts.kind === "info" ? "i" : "!",
+      }),
+      h("h2", { class: "modal-title", id: titleId, text: opts.title || "提示" }),
+      h("p", { class: "modal-message", text: opts.message || "" })
+    )
+    var actionsEl = h("div", { class: "modal-actions" })
+    var overlay = h("div", { class: "modal-overlay" }, card)
+    var previousFocus = document.activeElement
+    var closed = false
+    var focusButtons = []
+    function onKey(e) {
+      if (e.key === "Escape" && opts.dismissible !== false) {
+        e.preventDefault()
+        close()
+        return
+      }
+      if (e.key === "Tab" && focusButtons.length > 0) {
+        e.preventDefault()
+        var idx = focusButtons.indexOf(document.activeElement)
+        var nextIdx = e.shiftKey
+          ? (idx <= 0 ? focusButtons.length : idx) - 1
+          : (idx + 1) % focusButtons.length
+        focusButtons[nextIdx].focus()
+      }
+    }
+    function close() {
+      if (closed) return
+      closed = true
+      document.removeEventListener("keydown", onKey)
+      function remove() {
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay)
+        if (!document.querySelector(".modal-overlay")) document.body.classList.remove("modal-open")
+        if (previousFocus && previousFocus.focus) {
+          try {
+            previousFocus.focus({ preventScroll: true })
+          } catch (e) {
+            // ignore
+          }
+        }
+        if (typeof opts.onClose === "function") opts.onClose()
+      }
+      if (gsap && !reduceMotion) {
+        gsap.to(card, { opacity: 0, y: 10, scale: 0.97, duration: 0.16, ease: "power1.in" })
+        gsap.to(overlay, { opacity: 0, duration: 0.16, ease: "power1.in", onComplete: remove })
+      } else {
+        remove()
+      }
+    }
+    actions.forEach(function (action) {
+      var kindClass =
+        action.kind === "secondary"
+          ? "duo-btn-secondary"
+          : action.kind === "green"
+            ? "duo-btn-green"
+            : "duo-btn-primary"
+      var btn = h("button", {
+        class: "duo-btn " + kindClass + " modal-btn",
+        type: "button",
+        text: action.label || "确定",
+      })
+      btn.addEventListener("click", function () {
+        close()
+        if (typeof action.onClick === "function") action.onClick()
+      })
+      actionsEl.appendChild(btn)
+      focusButtons.push(btn)
+    })
+    card.appendChild(actionsEl)
+    overlay.addEventListener("click", function (e) {
+      if (e.target === overlay && opts.dismissible !== false) close()
+    })
+    document.addEventListener("keydown", onKey)
+    document.body.appendChild(overlay)
+    document.body.classList.add("modal-open")
+    if (gsap && !reduceMotion) {
+      gsap.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.2, ease: "power2.out" })
+      gsap.fromTo(
+        card,
+        { opacity: 0, y: 18, scale: 0.94 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.34, ease: "back.out(1.6)" }
+      )
+    }
+    var focusIdx =
+      typeof opts.focusIndex === "number" &&
+      opts.focusIndex >= 0 &&
+      opts.focusIndex < focusButtons.length
+        ? opts.focusIndex
+        : focusButtons.length - 1
+    try {
+      focusButtons[focusIdx].focus({ preventScroll: true })
+    } catch (e) {
+      try {
+        focusButtons[focusIdx].focus()
+      } catch (e2) {
+        // ignore
+      }
+    }
+    return { close: close }
   }
 
   function randomHex(bytes) {
@@ -649,7 +781,7 @@
           return
         }
         if (err && (err.code === "CHALLENGE_EXPIRED" || err.code === "CHALLENGE_INVALID")) {
-          setStatus(((err && err.message) || "验证已过期") + "，正在刷新…", "error")
+          setStatus(((err && err.message) || "验证已过期") + "，正在刷新…", "loading")
           window.setTimeout(function () {
             if (app.contains(card)) void loadChallenge()
           }, 700)
@@ -657,17 +789,13 @@
         }
         state.verifySelected = []
         refreshTiles()
-        setStatus((err && err.message) || "验证未通过，请重试", "error")
-        shake(tilesWrap)
+        updateStatus()
+        openModal({
+          title: "验证未通过",
+          message: (err && err.message) || "请按图中顺序重新选择图形。",
+          kind: "warn",
+        })
       }
-    }
-
-    function retryButton() {
-      var btn = h("button", { class: "duo-btn duo-btn-primary duo-btn-sm", type: "button", text: "重新获取验证" })
-      btn.addEventListener("click", function () {
-        void loadChallenge()
-      })
-      return btn
     }
 
     function handleLoadError(err) {
@@ -685,11 +813,24 @@
         })
         return
       }
-      setStatus((err && err.message) || "获取验证失败，请重试", "error")
-      verifyActions.textContent = ""
-      verifyActions.appendChild(retryButton())
-      tilesWrap.textContent = ""
+      setStatus("等待重新获取验证", "loading")
       imgWrap.textContent = ""
+      tilesWrap.textContent = ""
+      openModal({
+        title: "获取验证失败",
+        message: (err && err.message) || "无法获取验证题目，请检查网络后重试。",
+        kind: "warn",
+        actions: [
+          { label: "关闭", kind: "secondary" },
+          {
+            label: "重新获取",
+            kind: "primary",
+            onClick: function () {
+              void loadChallenge()
+            },
+          },
+        ],
+      })
     }
 
     async function loadChallenge() {
@@ -788,21 +929,25 @@
 
     var progressBar = h("div", { class: "progress-inner" })
     progressBar.style.width = (state.progress || 0) + "%"
-    var errorEl = h("div", { class: "q-error", role: "alert" })
-    if (initialError) {
-      errorEl.textContent = initialError
-      errorEl.classList.add("show")
-    }
 
     var focusEl = null
-    function clearError() {
-      errorEl.classList.remove("show")
-      errorEl.textContent = ""
-    }
-    function showError(msg, target) {
-      errorEl.textContent = msg
-      errorEl.classList.add("show")
-      shake(target || card)
+    function clearError() {}
+    function showError(msg, target, focusTarget) {
+      if (target && target !== card) shake(target)
+      openModal({
+        title: "请检查作答",
+        message: msg,
+        kind: "warn",
+        onClose: function () {
+          if (focusTarget && focusTarget.focus) {
+            try {
+              focusTarget.focus({ preventScroll: true })
+            } catch (e) {
+              // ignore
+            }
+          }
+        },
+      })
     }
 
     var answerArea = null
@@ -815,7 +960,7 @@
         if (!otherBox) return
         otherBox.classList.toggle("hidden", state.answers.get(q.id) !== otherOptionId)
       }
-      q.options.forEach(function (opt) {
+      q.options.forEach(function (opt, oi) {
         var selected = value === opt.id
         var btn = h(
           "button",
@@ -825,7 +970,11 @@
             role: "radio",
             "aria-checked": selected ? "true" : "false",
           },
-          h("span", { class: "opt-mark" }),
+          h("span", {
+            class: "opt-mark opt-letter",
+            "aria-hidden": "true",
+            text: String.fromCharCode(65 + oi),
+          }),
           h("span", { class: "opt-text", text: opt.label })
         )
         if (opt.allowInput) {
@@ -1062,8 +1211,12 @@
           })
           return
         }
-        if (err && (err.code === "ALREADY_VOTED" || err.code === "IP_ALREADY_VOTED")) {
-          renderSimpleNotice("无法重复提交", (err && err.message) || "你已经提交过这份问卷了。", "info")
+        if (err && err.code === "ALREADY_VOTED") {
+          renderAlreadySubmitted()
+          return
+        }
+        if (err && err.code === "IP_ALREADY_VOTED") {
+          renderAlreadySubmitted("当前网络已提交过这份问卷，同一网络仅可提交一次。")
           return
         }
         if (err && (err.code === "PASS_INVALID" || err.status === 403)) {
@@ -1071,35 +1224,60 @@
           renderVerify(true, "验证已失效，请重新完成验证后提交（答案已保留）。")
           return
         }
-        errorEl.textContent = (err && err.message) || "提交失败，请稍后重试"
-        errorEl.classList.add("show")
-        shake(card)
+        if (err && err.code === "TOO_FAST") {
+          openModal({
+            title: "作答速度过快",
+            message: "请不要乱选或快速连续点击，请认真阅读题目后再提交。",
+            kind: "warn",
+          })
+          return
+        }
+        if (err && err.code === "RATE_LIMITED") {
+          openModal({
+            title: "操作过于频繁",
+            message: (err && err.message) || "请稍后再试。",
+            kind: "warn",
+          })
+          return
+        }
+        openModal({
+          title: err && err.code === "VALIDATION_ERROR" ? "请检查答案" : "提交失败",
+          message: (err && err.message) || "提交失败，请稍后重试",
+          kind: "warn",
+        })
       }
     }
 
     next.addEventListener("click", function () {
       if (q.required && isEmptyAnswer(q, state.answers.get(q.id))) {
-        showError("这道题是必答题，请作答后再继续。", answerArea || card)
-        if (focusEl) focusEl.focus()
+        showError("这道题是必答题，请作答后再继续。", answerArea || card, focusEl)
         return
       }
       var otherErr = getOtherValidationError(q, state.answers.get(q.id))
       if (otherErr) {
-        showError(otherErr, otherInput || answerArea || card)
-        if (otherInput) {
-          try {
-            otherInput.focus()
-          } catch (e) {
-            // ignore
-          }
-        }
+        showError(otherErr, otherInput || answerArea || card, otherInput || focusEl)
         return
       }
       clearError()
       if (!isLast) {
         renderQuestion(safeIndex + 1, "forward")
       } else {
-        void submit()
+        openModal({
+          title: "确认提交问卷？",
+          message: "提交后将无法修改答案，请确认所有作答已完成。",
+          kind: "info",
+          focusIndex: 0,
+          actions: [
+            { label: "再检查一下", kind: "secondary" },
+            {
+              label: "确认提交",
+              kind: "green",
+              onClick: function () {
+                void submit()
+              },
+            },
+          ],
+        })
       }
     })
     if (previous) {
@@ -1131,7 +1309,6 @@
       q.description ? h("p", { class: "q-desc", text: q.description }) : null,
       h("div", { class: "q-answer" }, answerArea),
       q.required ? null : h("div", { class: "q-hint", text: "选做题，可直接跳过。" }),
-      errorEl,
       h("div", { class: "btn-row" }, previous, next),
       h(
         "div",
@@ -1142,19 +1319,42 @@
     )
 
     mount(screenWrap(card), direction)
+    animateQuestionContent(card)
     var targetPct = Math.round(((safeIndex + 1) / total) * 100)
     if (gsap && !reduceMotion) {
-      gsap.to(progressBar, { width: targetPct + "%", duration: 0.45, ease: "power2.out" })
+      gsap.to(progressBar, { width: targetPct + "%", duration: 0.6, ease: "power3.out" })
     } else {
       progressBar.style.width = targetPct + "%"
     }
     state.progress = targetPct
-    if (initialError && focusEl) {
-      try {
-        focusEl.focus({ preventScroll: true })
-      } catch (e) {
-        // ignore
-      }
+    if (initialError) {
+      showError(initialError, card, focusEl)
+    }
+  }
+
+  function renderAlreadySubmitted(message) {
+    var card = h(
+      "div",
+      { class: "card card-center" },
+      h("div", { class: "success-mark success-mark-lg" }, checkMarkSvg()),
+      h("h1", { class: "title title-center", text: "你已经提交过这份问卷" }),
+      h("p", {
+        class: "intro intro-center",
+        text: message || "同一设备仅可提交一次。感谢你的参与！",
+      }),
+      state.survey && state.survey.outro
+        ? h("p", { class: "intro intro-center", text: state.survey.outro })
+        : null,
+      h("div", { class: "done-note", text: "Aletheia · 感谢参与" })
+    )
+    mount(screenWrap(card), "none")
+    var mark = card.querySelector(".success-mark")
+    if (gsap && !reduceMotion) {
+      gsap.fromTo(
+        mark,
+        { scale: 0.3, opacity: 0 },
+        { scale: 1, opacity: 1, duration: 0.5, ease: "back.out(1.8)" }
+      )
     }
   }
 
@@ -1235,6 +1435,20 @@
       }
       state.deviceId = getDeviceId(state.survey.id)
       try {
+        var statusData = await apiRequest(
+          "/surveys/" +
+            encodeURIComponent(state.survey.id) +
+            "/status?deviceId=" +
+            encodeURIComponent(state.deviceId)
+        )
+        if (statusData && statusData.submitted) {
+          renderAlreadySubmitted()
+          return
+        }
+      } catch (statusErr) {
+        // status check failure should not block the survey
+      }
+      try {
         document.title = state.survey.title + " · Aletheia"
       } catch (e) {
         // ignore
@@ -1261,5 +1475,8 @@
     }
   }
 
+  window.addEventListener("pageshow", function (event) {
+    if (event.persisted) window.location.reload()
+  })
   void init()
 })()

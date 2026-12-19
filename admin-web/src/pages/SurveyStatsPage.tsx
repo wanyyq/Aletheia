@@ -136,6 +136,40 @@ function TimelineChart({ timeline }: { timeline: { start: number; count: number 
   )
 }
 
+function DurationChart({
+  buckets,
+  total,
+}: {
+  buckets: { label: string; count: number }[]
+  total: number
+}) {
+  const max = Math.max(1, ...buckets.map((b) => b.count))
+  return (
+    <div className="flex flex-col gap-3">
+      {buckets.map((bucket) => {
+        const width = Number(((bucket.count / max) * 100).toFixed(1))
+        const percent = total > 0 ? (bucket.count / total) * 100 : 0
+        return (
+          <div key={bucket.label}>
+            <div className="flex items-baseline justify-between gap-3 text-sm">
+              <span>{bucket.label}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {bucket.count} 份 · {percent.toFixed(1)}%
+              </span>
+            </div>
+            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-[var(--chart-2)] transition-all duration-500 ease-out"
+                style={{ width: `${width}%` }}
+              />
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function SettingsDialog({
   survey,
   surveyId,
@@ -421,7 +455,10 @@ export function SurveyStatsPage() {
     {
       label: "平均用时",
       value: formatDuration(stats.totals.avgDurationMs),
-      sub: stats.totals.responses > 0 ? "自验证通过至提交" : "暂无数据",
+      sub:
+        stats.totals.responses > 0
+          ? `中位数 ${formatDuration(stats.totals.medianDurationMs)}`
+          : "暂无数据",
       icon: Timer,
     },
     {
@@ -572,25 +609,60 @@ export function SurveyStatsPage() {
         ))}
       </div>
 
-      <Card size="sm">
-        <CardHeader>
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Activity className="size-4 text-primary" />
-                答卷提交趋势
-              </CardTitle>
-              <CardDescription className="mt-1">按时间段展示有效答卷数量</CardDescription>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card size="sm">
+          <CardHeader>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <Activity className="size-4 text-primary" />
+                  答卷提交趋势
+                </CardTitle>
+                <CardDescription className="mt-1">按时间段展示有效答卷数量</CardDescription>
+              </div>
+              <Badge variant="outline" className="h-5 px-2 text-[11px] text-muted-foreground">
+                图表视图
+              </Badge>
             </div>
-            <Badge variant="outline" className="h-5 px-2 text-[11px] text-muted-foreground">
-              图表视图
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <TimelineChart timeline={stats.totals.timeline || []} />
-        </CardContent>
-      </Card>
+          </CardHeader>
+          <CardContent>
+            <TimelineChart timeline={stats.totals.timeline || []} />
+          </CardContent>
+        </Card>
+        <Card size="sm">
+          <CardHeader>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <Timer className="size-4 text-primary" />
+                  作答用时分布
+                </CardTitle>
+                <CardDescription className="mt-1">
+                  中位数 {formatDuration(stats.totals.medianDurationMs)}
+                  {stats.totals.minDurationMs !== null && stats.totals.minDurationMs !== undefined
+                    ? ` · 最短 ${formatDuration(stats.totals.minDurationMs)}`
+                    : ""}
+                  {stats.totals.maxDurationMs !== null && stats.totals.maxDurationMs !== undefined
+                    ? ` · 最长 ${formatDuration(stats.totals.maxDurationMs)}`
+                    : ""}
+                </CardDescription>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {stats.totals.responses === 0 ? (
+              <div className="fd-surface-soft flex h-36 items-center justify-center rounded-lg text-sm text-muted-foreground">
+                暂无作答数据
+              </div>
+            ) : (
+              <DurationChart
+                buckets={stats.totals.durationBuckets || []}
+                total={stats.totals.responses}
+              />
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(String(key))}>
         <TabsList>
@@ -638,9 +710,19 @@ export function SurveyStatsPage() {
                           <CardDescription className="mt-1 leading-relaxed">{q.description}</CardDescription>
                         ) : null}
                       </div>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        已答 {q.answeredCount} / {stats.totals.responses}
-                      </span>
+                      <div className="shrink-0 text-right text-xs text-muted-foreground">
+                        <div>
+                          已答 {q.answeredCount} / {stats.totals.responses}
+                          {typeof q.answeredPercent === "number"
+                            ? `（${q.answeredPercent.toFixed(0)}%）`
+                            : ""}
+                        </div>
+                        {q.unansweredCount && q.unansweredCount > 0 ? (
+                          <div className="mt-0.5 text-[11px] text-warning">
+                            未作答 {q.unansweredCount} 份
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
                   </CardHeader>
                   <CardContent>

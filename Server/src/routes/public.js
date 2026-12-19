@@ -165,6 +165,31 @@ router.get("/surveys/:publicId", (req, res) => {
   })
 })
 
+router.get("/surveys/:publicId/status", (req, res) => {
+  try {
+    const publicId = req.params.publicId
+    if (!validPid(publicId)) throw new HttpError(404, "问卷不存在", "NOT_FOUND")
+    const survey = stmtSurveyByPid.get(publicId)
+    if (!survey || survey.status === "draft") {
+      throw new HttpError(404, "问卷不存在或未发布", "NOT_FOUND")
+    }
+    const deviceId = req.query.deviceId
+    if (typeof deviceId !== "string" || !DEVICE_ID_RE.test(deviceId)) {
+      throw new HttpError(400, "设备标识无效", "INVALID_DEVICE")
+    }
+    const devHash = deviceHash(survey.public_id, deviceId)
+    let submitted = Boolean(stmtDeviceVote.get(survey.id, devHash))
+    if (!submitted && survey.strict_ip === 1) {
+      const ip = req.ip || req.socket?.remoteAddress || "unknown"
+      submitted = Boolean(stmtIpVote.get(survey.id, ipHash(survey.public_id, ip)))
+    }
+    res.setHeader("Cache-Control", "no-store")
+    return res.json({ submitted })
+  } catch (err) {
+    return errorToResponse(res, err)
+  }
+})
+
 router.post(
   "/surveys/:publicId/challenge",
   challengeLimiter,
@@ -346,11 +371,14 @@ router.post("/surveys/:publicId/submit", submitLimiter, submitGlobalLimiter, req
       ) {
         throw new HttpError(403, "验证已失效，请重新验证后再提交", "PASS_INVALID")
       }
-      if (now - passRow.created_at < config.minSubmitMs) {
-        throw new HttpError(400, "提交过快，请稍后再试", "TOO_FAST")
-      }
-
       const questions = loadQuestions(survey.id)
+      const minRequiredMs = Math.max(
+        config.minSubmitMs,
+        questions.length * config.minPerQuestionMs
+      )
+      if (now - passRow.created_at < minRequiredMs) {
+        throw new HttpError(400, "作答速度过快，请认真阅读题目后再提交", "TOO_FAST")
+      }
       const validated = validateAnswers(questions, answers)
       if (!validated.ok) {
         throw new HttpError(400, validated.error, "VALIDATION_ERROR")

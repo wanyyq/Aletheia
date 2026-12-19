@@ -560,6 +560,25 @@ router.get("/surveys/:id/stats", requireAuth, (req, res) => {
       )
       .get(id)
     const total = agg.count
+    const durations = db
+      .prepare("SELECT duration_ms FROM votes WHERE survey_id = ? AND duration_ms IS NOT NULL ORDER BY duration_ms ASC")
+      .all(id)
+      .map((r) => r.duration_ms)
+    const durationBuckets = [
+      { label: "10 秒内", min: 0, max: 10_000 },
+      { label: "10-30 秒", min: 10_000, max: 30_000 },
+      { label: "30-60 秒", min: 30_000, max: 60_000 },
+      { label: "1-3 分钟", min: 60_000, max: 180_000 },
+      { label: "3-10 分钟", min: 180_000, max: 600_000 },
+      { label: "10 分钟以上", min: 600_000, max: Number.POSITIVE_INFINITY },
+    ].map((bucket) => ({
+      label: bucket.label,
+      count: durations.filter((d) => d >= bucket.min && d < bucket.max).length,
+    }))
+    const minDurationMs = durations.length > 0 ? durations[0] : null
+    const maxDurationMs = durations.length > 0 ? durations[durations.length - 1] : null
+    const medianDurationMs =
+      durations.length > 0 ? durations[Math.floor(durations.length / 2)] : null
     const stmtTally = db.prepare(
       `SELECT va.option_ids FROM vote_answers va
        JOIN votes v ON v.id = va.vote_id
@@ -604,6 +623,8 @@ router.get("/surveys/:id/stats", requireAuth, (req, res) => {
         return {
           ...base,
           answeredCount,
+          unansweredCount: Math.max(0, total - answeredCount),
+          answeredPercent: total > 0 ? (answeredCount / total) * 100 : 0,
           options: q.options.map((o) => {
             const count = counts.get(o.id) || 0
             return {
@@ -618,7 +639,12 @@ router.get("/surveys/:id/stats", requireAuth, (req, res) => {
         }
       }
       const answeredCount = stmtAnsweredText.get(id, q.id).count
-      return { ...base, answeredCount }
+      return {
+        ...base,
+        answeredCount,
+        unansweredCount: Math.max(0, total - answeredCount),
+        answeredPercent: total > 0 ? (answeredCount / total) * 100 : 0,
+      }
     })
 
     const timeline = []
@@ -653,6 +679,10 @@ router.get("/surveys/:id/stats", requireAuth, (req, res) => {
       totals: {
         responses: total,
         avgDurationMs: agg.avg_duration === null ? null : Math.round(agg.avg_duration),
+        minDurationMs,
+        maxDurationMs,
+        medianDurationMs,
+        durationBuckets,
         firstAt: agg.first_at,
         lastAt: agg.last_at,
         timeline,
