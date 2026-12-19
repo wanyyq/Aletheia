@@ -17,6 +17,7 @@ Server/data/
 # build outputs
 admin-web/dist/
 admin-web/dist-ssr/
+web-dist/
 
 # logs
 *.log

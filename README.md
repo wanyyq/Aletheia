@@ -10,7 +10,7 @@
 ├─ admin-web   管理员后台（React 19 + Vite + Shadcn UI React Aria + Tailwind CSS v4）
 ├─ Server      后端服务（Node.js + Express + SQLite）
 ├─ web         投票端源代码（原生 HTML/CSS/JS + GSAP + 本地字体）
-├─ web-dist    投票端构建产物（已生成，约 139 KiB，待手动加密后上传 Pages）
+├─ web-dist    投票端构建产物（已生成，约 122.5 KiB，app.js 自动 AES-GCM 加密；已被 .gitignore 忽略）
 ├─ opencode    需求与提示词文档（未改动）
 └─ other-chat  你的草稿（未改动）
 ```
@@ -91,7 +91,7 @@ cd web
 node build.mjs   # 或 npm run build
 ```
 
-会生成 `web-dist/`（约 140 KiB < 150KB），包含：
+会生成 `web-dist/`（约 122.5 KiB < 150KB），包含：
 
 ```
 web-dist/
@@ -105,7 +105,10 @@ web-dist/
 └─ vercel.json    (Vercel 静态托管的同等响应头)
 ```
 
-5. 按你的计划手动加密 `web-dist` 后上传到任意 Pages 平台。注意：**每次重新构建都会用 `web/config.js` 覆盖 `web-dist/config.js`**，因此请修改 `web/config.js` 后再构建。
+5. `web-dist/` 已被 `.gitignore` 忽略，不随仓库上传；`build.mjs` 会自动把 `app.js` 做 gzip 压缩 + AES-256-GCM 加密，并生成内嵌密文与密钥的运行时解密 loader（页面需支持 WebCrypto 与 `DecompressionStream`）。注意：**每次重新构建都会用 `web/config.js` 覆盖 `web-dist/config.js`**，因此请修改 `web/config.js` 后再构建。如果 `web-dist` 之前已被 Git 跟踪，需要手动执行一次 `git rm -r --cached web-dist` 才会停止上传。
+6. 将生成的 `web-dist` 上传到 Pages / Vercel 等静态平台即可。
+
+> 客户端加密的密钥必然随 loader 下发到浏览器，不能等同于真正的服务端保密，只能提高直接阅读/篡改源码的门槛；投票页 CSP 已为解密 loader 放行 `script-src 'self' blob:`。
 
 ## 部署与反向代理
 
