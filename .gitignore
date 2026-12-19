@@ -9,6 +9,7 @@ node_modules/
 # runtime data & databases
 Server/.env
 Server/data/
+Server/backups/
 *.db
 *.db-wal
 *.db-shm

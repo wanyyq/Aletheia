@@ -129,9 +129,108 @@ web-dist/
 - **不要**在 Node 端口可被直接访问时设置 `TRUST_PROXY=true`，否则客户端可伪造 `X-Forwarded-For` 绕过 IP 限流 / 严格 IP 去重。后台 Origin 校验会比较完整协议 + 主机 + 端口，且不再信任请求自带的 `X-Forwarded-Host`；如反代未透传 `Host` / `X-Forwarded-Proto`，请设置完整的 `ADMIN_ALLOWED_ORIGINS=https://admin.example.com`。
 - HTTPS 下可设 `COOKIE_SECURE=true`（默认 `auto` 会按请求协议判断）。
 - 修改 `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `APP_SECRET` 后，旧的管理员会话会自动失效（需要重新登录）；临时账户会话由临时账户删除/过期控制。
-- SQLite 数据位于 `Server/data/aletheia.db`（WAL 模式，`-wal`/`-shm` 同目录）；备份请备份整个 `Server/data/`。建议单进程部署。
+- SQLite 数据位于 `Server/data/aletheia.db`（WAL 模式，`-wal`/`-shm` 同目录）；正在收答卷时请使用下方“备份正在进行的投票数据”的在线备份方式。建议单进程部署。
 - 频率限制默认已按校园网 NAT 场景放宽，可通过 `RATE_*` 环境变量调整；同时有全局请求上限与每 IP 未完成验证数量上限保护资源。
 - `admin-web/public/_headers` 与 `vercel.json` 会在构建后进入 `admin-web/dist`，静态托管时提供后台 CSP / 防框嵌响应头；由 Server 托管时由 Server 统一设置响应头。
+
+## 备份正在进行的投票数据
+
+SQLite 使用 WAL 模式，**问卷正在进行、有人提交答卷时，不要只 `cp Server/data/aletheia.db`**：最新已提交的答卷可能还在 `aletheia.db-wal` 中，单拷主文件会得到不完整或旧数据。推荐使用 SQLite 在线备份 API（无需停止服务、无需停止投票）。
+
+### 推荐：在线热备份（不停服）
+
+项目内置备份脚本，已加入 npm scripts：
+
+```bash
+cd ~/aletheia/Aletheia/Server
+npm run backup
+```
+
+等价于：
+
+```bash
+node scripts/backup.mjs
+```
+
+输出示例：
+
+```text
+备份成功：/home/ubuntu/aletheia/Aletheia/Server/backups/aletheia-20261219-153000.db
+完整性：ok，问卷 2 份，答卷 37 份
+```
+
+也可以指定备份路径：
+
+```bash
+node scripts/backup.mjs /home/ubuntu/backups/aletheia-live.db
+```
+
+脚本会：
+1. 通过 `better-sqlite3` 的在线备份 API 读取一致快照（包含已写入 WAL 的最新答卷）
+2. 对备份文件执行 `PRAGMA integrity_check`
+3. 输出备份文件内的问卷数与答卷数
+
+备份文件默认保存在 `Server/backups/`（已被 `.gitignore` 忽略，注意不要提交到 Git）。
+
+### 定期自动备份（可选）
+
+使用 crontab 每天凌晨 3 点自动热备份一次（注意把 `node` 换成 `/usr/bin/node` 或 `nvm which node` 得到的真实路径）：
+
+```bash
+crontab -e
+```
+
+加入：
+
+```cron
+0 3 * * * cd /home/ubuntu/aletheia/Aletheia/Server && /home/ubuntu/.nvm/versions/node/v24.21.0/bin/node scripts/backup.mjs >> /home/ubuntu/aletheia/backup.log 2>&1
+```
+
+投票高峰期也可以手动多执行几次 `npm run backup`。另外建议在**发布/重新发布问卷、手动结束问卷、修改重要设置之前**先备份一次（重新发布会清空该问卷旧答卷）。
+
+### 下载备份到本地 / 异地
+
+```bash
+# 在本地电脑执行
+scp ubuntu@你的服务器IP:~/aletheia/Aletheia/Server/backups/aletheia-YYYYMMDD-HHMMSS.db ./
+```
+
+### 停止服务时的整库复制（备用）
+
+如果确实需要直接复制文件，请先停止服务再复制整个 `data/` 目录（包含 `-wal`、`-shm`）：
+
+```bash
+cd ~/aletheia/Aletheia/Server
+pm2 stop aletheia-server
+cp -a data "data-backup-$(date +%Y%m%d-%H%M%S)"
+pm2 start aletheia-server
+```
+
+### 恢复备份
+
+恢复期间先停止服务，避免运行中的进程继续写旧库：
+
+```bash
+cd ~/aletheia/Aletheia/Server
+pm2 stop aletheia-server
+
+# 先保留当前现场，防止误操作
+mv data "data-before-restore-$(date +%Y%m%d-%H%M%S)"
+mkdir -p data
+
+cp backups/aletheia-YYYYMMDD-HHMMSS.db data/aletheia.db
+# 不要复制旧的 -wal / -shm 文件
+
+pm2 start aletheia-server
+curl http://127.0.0.1:8787/api/health
+```
+
+恢复后建议检查管理后台的问卷列表与答卷数量；如果把备份恢复到另一台服务器，同时保留/恢复对应的 `Server/.env`（含 `APP_SECRET`，用于设备/IP 哈希与管理员会话校验；不要提交到 Git，也不要公开泄露）。
+
+### 数据库之外还需要备份什么
+
+- `Server/.env`：管理员账号密码、`APP_SECRET`、域名、限流配置等。建议单独加密保存，不要和备份文件放在公开可访问目录；丢失 `APP_SECRET` 不影响已有问卷与答卷数据读取，但会改变后续设备/IP 哈希并导致旧管理员会话失效。
+- `admin-web/dist`、`web-dist`：属于可重新生成的构建产物，不是数据备份必须项。
 
 ## 环境变量速查（Server/.env）
 
