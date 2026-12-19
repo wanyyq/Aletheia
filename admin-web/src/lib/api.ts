@@ -283,6 +283,60 @@ export const api = {
   updateSurvey(id: number, payload: SurveyPayload) {
     return request<SurveyFull>(`/surveys/${id}`, { method: "PUT", body: payload })
   },
+  importSurvey(payload: unknown) {
+    return request<SurveyFull>("/surveys/import", { method: "POST", body: payload })
+  },
+  republishSurvey(id: number, payload: SurveyPayload, confirmReset: boolean) {
+    return request<SurveyFull>(`/surveys/${id}/republish`, {
+      method: "POST",
+      body: { confirmReset, survey: payload },
+    })
+  },
+  async exportDraft(id: number) {
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 60_000)
+    try {
+      const res = await fetch(`${API_BASE}/surveys/${id}/export-draft`, {
+        method: "GET",
+        credentials: basePrefix ? "include" : "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+      })
+      if (!res.ok) {
+        let message = `导出失败（${res.status}）`
+        try {
+          const data = (await res.json()) as { error?: string }
+          if (data.error) message = data.error
+        } catch {
+          message = `导出失败（${res.status}）`
+        }
+        if (res.status === 401) {
+          window.dispatchEvent(new Event("aletheia:unauthorized"))
+        }
+        throw new ApiError(message, res.status, "EXPORT_FAILED")
+      }
+      const blob = await res.blob()
+      const disposition = res.headers.get("Content-Disposition") || ""
+      const match = /filename="?([^";]+)"?/i.exec(disposition)
+      const filename = match?.[1] || `aletheia-draft-${id}.json`
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000)
+    } catch (err) {
+      if (err instanceof ApiError) throw err
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw new ApiError("导出请求超时，请稍后重试", 0, "TIMEOUT")
+      }
+      throw new ApiError("导出请求失败，请检查网络", 0, "NETWORK_ERROR")
+    } finally {
+      window.clearTimeout(timeout)
+    }
+  },
   publishSurvey(id: number) {
     return request<SurveyFull>(`/surveys/${id}/publish`, { method: "POST" })
   },

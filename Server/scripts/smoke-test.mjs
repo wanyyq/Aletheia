@@ -519,6 +519,154 @@ try {
     check("JSON 导出结构正确", r.res.status === 200 && parsed?.responses?.length === 3 && parsed?.questions?.length === 4)
   }
 
+  console.log("== 草稿 JSON 导出 / 导入与重新发布 ==")
+  {
+    const draft = await request("/api/admin/surveys", {
+      method: "POST",
+      ...adminOpts(),
+      body: { ...baseSurveyPayload, title: "草稿导入导出测试", questions: baseSurveyPayload.questions.slice(0, 2) },
+    })
+    check("创建草稿用于导出", draft.res.status === 201)
+    const draftId = draft.json.survey.id
+    const exported = await request(`/api/admin/surveys/${draftId}/export-draft`, {
+      headers: { Cookie: adminCookie },
+    })
+    check(
+      "草稿导出 JSON 200",
+      exported.res.status === 200 && /application\/json/i.test(exported.res.headers.get("content-type") || "")
+    )
+    check(
+      "草稿导出格式正确",
+      exported.json?.format === "aletheia-survey" &&
+        exported.json?.version === 1 &&
+        exported.json?.survey?.title === "草稿导入导出测试" &&
+        exported.json?.survey?.questions?.length === 2
+    )
+    check(
+      "草稿导出包含选项文本",
+      Array.isArray(exported.json?.survey?.questions?.[0]?.options) &&
+        exported.json.survey.questions[0].options[0] === "选项A"
+    )
+    const pubExport = await request(`/api/admin/surveys/${firstSurveyId}/export-draft`, {
+      headers: { Cookie: adminCookie },
+    })
+    check("已发布问卷不允许导出草稿 JSON", pubExport.res.status === 409 && pubExport.json?.code === "NOT_DRAFT")
+    const importBody = {
+      ...exported.json,
+      survey: { ...exported.json.survey, title: "导入后的新草稿" },
+    }
+    const imported = await request("/api/admin/surveys/import", {
+      method: "POST",
+      ...adminOpts(),
+      body: importBody,
+    })
+    check(
+      "导入 JSON 创建新草稿",
+      imported.res.status === 201 &&
+        imported.json?.survey?.state === "draft" &&
+        imported.json?.survey?.title === "导入后的新草稿" &&
+        imported.json?.survey?.id !== draftId
+    )
+    check(
+      "导入问卷保留题目与选项",
+      imported.json?.questions?.length === 2 &&
+        imported.json?.questions?.[0]?.options?.map((o) => o.label).join(",") === "选项A,选项B,选项C"
+    )
+    const badImport = await request("/api/admin/surveys/import", {
+      method: "POST",
+      ...adminOpts(),
+      body: { format: "other", version: 1, survey: {} },
+    })
+    check("非法格式导入被拒绝", badImport.res.status === 400 && badImport.json?.code === "INVALID_IMPORT")
+  }
+  {
+    const repPayload = {
+      ...baseSurveyPayload,
+      title: "重新发布测试",
+      questions: [baseSurveyPayload.questions[0]],
+    }
+    const pub = await createAndPublish(repPayload)
+    const sid = pub.survey.id
+    const pid = pub.survey.publicId
+    const pv = await passVerification(pid, "7".repeat(32))
+    const publicSurvey = (await request(`/api/public/surveys/${pid}`)).json
+    const q = publicSurvey.questions[0]
+    const submitted = await request(`/api/public/surveys/${pid}/submit`, {
+      method: "POST",
+      body: {
+        deviceId: "7".repeat(32),
+        pass: pv.verify.json.pass,
+        answers: [{ questionId: q.id, optionIds: [q.options[0].id] }],
+      },
+    })
+    check("重新发布测试问卷先投 1 票", submitted.res.status === 200)
+    const modified = {
+      ...repPayload,
+      title: "重新发布后的标题",
+      questions: [{ ...baseSurveyPayload.questions[0], title: "修改后的题目", options: ["新A", "新B"] }],
+    }
+    const noConfirm = await request(`/api/admin/surveys/${sid}/republish`, {
+      method: "POST",
+      ...adminOpts(),
+      body: { confirmReset: false, survey: modified },
+    })
+    check(
+      "有答卷时未确认清空被拒绝",
+      noConfirm.res.status === 409 && noConfirm.json?.code === "RESET_CONFIRM_REQUIRED"
+    )
+    const republished = await request(`/api/admin/surveys/${sid}/republish`, {
+      method: "POST",
+      ...adminOpts(),
+      body: { confirmReset: true, survey: modified },
+    })
+    check(
+      "确认后重新发布成功",
+      republished.res.status === 200 &&
+        republished.json?.survey?.state === "open" &&
+        republished.json?.survey?.title === "重新发布后的标题"
+    )
+    check(
+      "重新发布后答卷计数清零",
+      republished.json?.survey?.responseCount === 0 &&
+        db.prepare("SELECT COUNT(*) AS c FROM votes WHERE survey_id = ?").get(sid).c === 0
+    )
+    check(
+      "重新发布后旧通行证与挑战清空",
+      db.prepare("SELECT COUNT(*) AS c FROM passes WHERE survey_id = ?").get(sid).c === 0 &&
+        db.prepare("SELECT COUNT(*) AS c FROM challenges WHERE survey_id = ?").get(sid).c === 0
+    )
+    const afterPublic = await request(`/api/public/surveys/${pid}`)
+    check(
+      "重新发布后公开问卷为修改后的内容",
+      afterPublic.json?.title === "重新发布后的标题" &&
+        afterPublic.json?.questions?.[0]?.title === "修改后的题目" &&
+        afterPublic.json?.questions?.[0]?.options?.map((o) => o.label).join(",") === "新A,新B"
+    )
+    const closeIt = await request(`/api/admin/surveys/${sid}/close`, {
+      method: "POST",
+      ...adminOpts(),
+    })
+    check("重新发布测试问卷可手动结束", closeIt.res.status === 200 && closeIt.json?.survey?.state === "closed")
+    const reopened = await request(`/api/admin/surveys/${sid}/republish`, {
+      method: "POST",
+      ...adminOpts(),
+      body: { confirmReset: true, survey: modified },
+    })
+    check(
+      "已结束问卷重新发布后可重新开放",
+      reopened.res.status === 200 && reopened.json?.survey?.state === "open"
+    )
+    const invalidRepublish = await request(`/api/admin/surveys/${sid}/republish`, {
+      method: "POST",
+      ...adminOpts(),
+      body: { confirmReset: true, survey: { ...modified, questions: [] } },
+    })
+    check(
+      "空题目重新发布被拒绝",
+      invalidRepublish.res.status === 400 && invalidRepublish.json?.code === "VALIDATION_ERROR"
+    )
+  }
+
   console.log("== 严格 IP、最大份数与截止时间 ==")
   {
     const strictPayload = {
@@ -637,6 +785,17 @@ try {
     check("临时账户不能新建问卷", create.res.status === 403)
     const tempList = await request(`/api/admin/surveys/${firstSurveyId}/temp-accounts`, { headers: { Cookie: tempCookie } })
     check("临时账户不能管理临时账户", tempList.res.status === 403)
+    const tempImport = await request("/api/admin/surveys/import", {
+      method: "POST",
+      cookie: tempCookie,
+      csrf: tempCsrf,
+      body: { format: "aletheia-survey", version: 1, survey: baseSurveyPayload },
+    })
+    check("临时账户不能导入 JSON", tempImport.res.status === 403)
+    const tempExportDraft = await request(`/api/admin/surveys/${firstSurveyId}/export-draft`, {
+      headers: { Cookie: tempCookie },
+    })
+    check("临时账户不能导出草稿 JSON", tempExportDraft.res.status === 403)
     const delResp = await request(`/api/admin/surveys/${firstSurveyId}/responses/1`, {
       method: "DELETE",
       cookie: tempCookie,

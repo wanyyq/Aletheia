@@ -1,11 +1,71 @@
 import { createCipheriv, randomBytes } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { createInterface } from "node:readline/promises"
 import { fileURLToPath } from "node:url"
 import { gzipSync } from "node:zlib"
 
 const root = dirname(fileURLToPath(import.meta.url))
 const outDir = resolve(root, "..", "web-dist")
+
+function readDefaultApiBase() {
+  try {
+    const source = readFileSync(join(root, "config.js"), "utf8")
+    const match = /apiBase\s*:\s*["']([^"']*)["']/.exec(source)
+    return match ? match[1].trim().replace(/\/+$/, "") : ""
+  } catch {
+    return ""
+  }
+}
+
+function normalizeApiBase(input) {
+  let raw = String(input || "").trim()
+  if (!raw) return { ok: true, value: "" }
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) raw = `https://${raw}`
+  let parsed
+  try {
+    parsed = new URL(raw)
+  } catch {
+    return { ok: false, error: "URL 格式不正确" }
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, error: "仅支持 http/https 地址" }
+  }
+  const localHosts = ["localhost", "127.0.0.1", "::1", "[::1]"]
+  if (parsed.protocol === "http:" && !localHosts.includes(parsed.hostname)) {
+    return { ok: false, error: "生产环境必须使用 HTTPS（仅 localhost/127.0.0.1 允许 http）" }
+  }
+  if (parsed.username || parsed.password) return { ok: false, error: "地址不能包含用户名或密码" }
+  if (parsed.search || parsed.hash) return { ok: false, error: "地址不能包含查询参数或 #" }
+  return { ok: true, value: (parsed.origin + parsed.pathname).replace(/\/+$/, "") }
+}
+
+async function askApiBase(current) {
+  if (process.env.ALETHEIA_API_BASE !== undefined) {
+    const result = normalizeApiBase(process.env.ALETHEIA_API_BASE)
+    if (!result.ok) throw new Error(`ALETHEIA_API_BASE 无效：${result.error}`)
+    return result.value
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const hint = current ? `（直接回车沿用 ${current}）` : "（直接回车表示与页面同源）"
+      let answer = ""
+      try {
+        answer = (await rl.question(`请输入后端 API 地址，例如 https://api.example.com ${hint}: `)).trim()
+      } catch {
+        return current
+      }
+      const result = normalizeApiBase(answer || current)
+      if (result.ok) return result.value
+      console.error(`地址无效：${result.error}`)
+      if (!process.stdin.isTTY) throw new Error(`API 地址无效：${result.error}`)
+    }
+    throw new Error("输入无效次数过多")
+  } finally {
+    rl.close()
+  }
+}
 
 function minifyHtml(source) {
   return source
@@ -60,6 +120,8 @@ function encryptApp(source) {
   }
 }
 
+const apiBase = await askApiBase(readDefaultApiBase())
+
 rmSync(outDir, { recursive: true, force: true })
 mkdirSync(join(outDir, "resources"), { recursive: true })
 mkdirSync(join(outDir, "vendor"), { recursive: true })
@@ -68,7 +130,11 @@ writeFileSync(join(outDir, "index.html"), minifyHtml(readFileSync(join(root, "in
 writeFileSync(join(outDir, "styles.css"), minifyCss(readFileSync(join(root, "styles.css"), "utf8")), "utf8")
 const encrypted = encryptApp(readFileSync(join(root, "app.js"), "utf8"))
 writeFileSync(join(outDir, "app.js"), encrypted.code, "utf8")
-copyFileSync(join(root, "config.js"), join(outDir, "config.js"))
+writeFileSync(
+  join(outDir, "config.js"),
+  `window.ALETHEIA_CONFIG = {\n  apiBase: ${JSON.stringify(apiBase)},\n}\n`,
+  "utf8"
+)
 copyFileSync(join(root, "resources", "google_sans_flex.woff"), join(outDir, "resources", "google_sans_flex.woff"))
 copyFileSync(join(root, "vendor", "gsap.min.js"), join(outDir, "vendor", "gsap.min.js"))
 for (const rel of ["_headers", "vercel.json"]) {
@@ -93,6 +159,7 @@ for (const rel of files) {
   total += size
   console.log(`${rel.padEnd(36)} ${String(size).padStart(8)} bytes`)
 }
+console.log(`API_BASE: ${apiBase || "(same-origin)"}`)
 console.log(
   `app.js encrypted: plain=${encrypted.plainBytes} gzip=${encrypted.gzBytes} base64=${encrypted.encBytes}`
 )

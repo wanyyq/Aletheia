@@ -19,7 +19,9 @@
 
 - 问卷设置：标题、引导语、结束语、截止时间、最大份数、手动结束、严格 IP 去重开关
 - 题型：单选、多选（可设置最多可选数）、填空、问答题；每题可设必答 / 选做
-- 草稿保存、发布（发布后题目锁定）、结束设置调整（延长截止时间或提高份数可让因截止/满额结束的问卷重新开放）
+- 草稿保存、发布、结束设置调整（延长截止时间或提高份数可让因截止/满额结束的问卷重新开放）
+- 草稿可导出为 JSON（`aletheia-survey` v1 格式），支持在问卷列表导入 JSON 并创建新草稿
+- 已发布 / 已结束问卷可再次编辑并重新发布：编辑期间线上原内容不变，确认重新发布后一次性校验、清空该问卷全部已有答卷/通行证/统计并重新开放，修改立即生效（后台会二次确认并提示将清空的答卷数量）
 - 完整统计：有效答卷数、平均用时、最近提交、各选项计数与占比条形图、文本答案搜索分页、单份答卷明细、删除答卷
 - 导出：CSV（含 BOM，防公式注入）与 JSON
 - 临时查看账户：绑定单份问卷、只读查看统计 / 答卷 / 导出，可设过期时间，可随时撤销并使其会话立即失效
@@ -84,7 +86,7 @@ pnpm build
 1. 编辑 `web/config.js`，把 `apiBase` 改为后端服务器地址（必须为 HTTPS，例如 `"https://api.example.com"`，不要以 `/` 结尾；本地测试可用 `http://localhost` / `http://127.0.0.1`；若同域反代可留空）
 2. 在 `Server/.env` 中设置 `PUBLIC_VOTE_BASE_URL` 为投票端最终访问地址（例如 `https://aletheia-vote.pages.dev`），后台“复制链接”会生成 `${PUBLIC_VOTE_BASE_URL}/?id=<publicId>`
 3. 在 `Server/.env` 中设置 `ALLOWED_ORIGINS` 为投票端域名（逗号分隔，例如 `https://aletheia-vote.pages.dev`；可设为 `*` 但不建议长期开放）
-4. 构建产物：
+4. 构建产物（会交互式询问后端 API 地址，输入可不带 `https://` 自动补全；直接回车沿用 `web/config.js` 中的默认值；非交互环境可用环境变量 `ALETHEIA_API_BASE`）：
 
 ```bash
 cd web
@@ -105,7 +107,7 @@ web-dist/
 └─ vercel.json    (Vercel 静态托管的同等响应头)
 ```
 
-5. `web-dist/` 已被 `.gitignore` 忽略，不随仓库上传；`build.mjs` 会自动把 `app.js` 做 gzip 压缩 + AES-256-GCM 加密，并生成内嵌密文与密钥的运行时解密 loader（页面需支持 WebCrypto 与 `DecompressionStream`）。注意：**每次重新构建都会用 `web/config.js` 覆盖 `web-dist/config.js`**，因此请修改 `web/config.js` 后再构建。如果 `web-dist` 之前已被 Git 跟踪，需要手动执行一次 `git rm -r --cached web-dist` 才会停止上传。
+5. `web-dist/` 已被 `.gitignore` 忽略，不随仓库上传；`build.mjs` 会自动把 `app.js` 做 gzip 压缩 + AES-256-GCM 加密，生成内嵌密文与密钥的运行时解密 loader（页面需支持 WebCrypto 与 `DecompressionStream`），并按你输入的域名生成 `web-dist/config.js`。如果 `web-dist` 之前已被 Git 跟踪，需要手动执行一次 `git rm -r --cached web-dist` 才会停止上传。
 6. 将生成的 `web-dist` 上传到 Pages / Vercel 等静态平台即可。
 
 > 客户端加密的密钥必然随 loader 下发到浏览器，不能等同于真正的服务端保密，只能提高直接阅读/篡改源码的门槛；投票页 CSP 已为解密 loader 放行 `script-src 'self' blob:`。
@@ -172,7 +174,7 @@ web-dist/
 ## 测试
 
 ```bash
-# 后端冒烟测试（使用临时数据库，82 项检查，测试后自动清理）
+# 后端冒烟测试（使用临时数据库，101 项检查，测试后自动清理）
 cd Server
 npm test
 
@@ -185,6 +187,41 @@ pnpm build
 cd web
 node build.mjs
 ```
+
+## 草稿 JSON 格式与重新发布
+
+草稿导出文件格式：
+
+```json
+{
+  "format": "aletheia-survey",
+  "version": 1,
+  "exportedAt": "2026-12-19T00:00:00.000Z",
+  "survey": {
+    "title": "问卷标题",
+    "intro": "引导语",
+    "outro": "结束语",
+    "deadlineAt": null,
+    "maxResponses": null,
+    "strictIp": false,
+    "questions": [
+      {
+        "type": "single",
+        "title": "题目",
+        "description": "",
+        "required": true,
+        "maxSelections": null,
+        "placeholder": "",
+        "options": ["选项 A", "选项 B"]
+      }
+    ]
+  }
+}
+```
+
+- 仅管理员可导出草稿 JSON、导入 JSON；导入始终创建一份新的草稿，不覆盖现有问卷
+- 仅草稿状态可导出；导入时服务端会按问卷校验规则完整校验（题量、选项、长度等）
+- 已发布/已结束问卷的编辑在点击“重新发布”前不会影响线上内容；重新发布会清空旧答卷与统计并重新开放该问卷，请先导出备份
 
 ## 开源许可
 

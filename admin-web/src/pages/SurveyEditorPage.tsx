@@ -5,10 +5,9 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
-  BarChart3,
   CheckCircle2,
   CircleAlert,
-  Info,
+  Download,
   ListChecks,
   Loader2,
   Plus,
@@ -104,6 +103,8 @@ export function SurveyEditorPage() {
   const [loading, setLoading] = React.useState(routeId !== null)
   const [loadError, setLoadError] = React.useState("")
   const [surveyState, setSurveyState] = React.useState<SurveyState>("draft")
+  const [responseCount, setResponseCount] = React.useState(0)
+  const [exportingDraft, setExportingDraft] = React.useState(false)
 
   const [title, setTitle] = React.useState("")
   const [intro, setIntro] = React.useState("")
@@ -122,6 +123,7 @@ export function SurveyEditorPage() {
   const resetNew = React.useCallback(() => {
     setSurveyId(null)
     setSurveyState("draft")
+    setResponseCount(0)
     setTitle("")
     setIntro("")
     setOutro("")
@@ -154,6 +156,7 @@ export function SurveyEditorPage() {
         setSurveyId(routeId)
         setLoadedFor(routeId)
         setSurveyState(data.survey.state)
+        setResponseCount(data.survey.responseCount)
         setTitle(data.survey.title)
         setIntro(data.survey.intro)
         setOutro(data.survey.outro)
@@ -441,6 +444,15 @@ export function SurveyEditorPage() {
     }
     setPublishing(true)
     try {
+      if (surveyId !== null && surveyState !== "draft") {
+        const res = await api.republishSurvey(surveyId, payload, true)
+        setDirty(false)
+        setSurveyState(res.survey.state)
+        setResponseCount(res.survey.responseCount)
+        toast("问卷已重新发布，答卷已重置", "success")
+        navigate(`/surveys/${surveyId}/stats`, { replace: true })
+        return
+      }
       let targetId = surveyId
       if (targetId === null) {
         const res = await api.createSurvey(payload)
@@ -459,6 +471,19 @@ export function SurveyEditorPage() {
       showErrors([err instanceof Error ? err.message : "发布失败"])
     } finally {
       setPublishing(false)
+    }
+  }
+
+  const handleExportDraft = async () => {
+    if (surveyId === null || exportingDraft) return
+    setExportingDraft(true)
+    try {
+      await api.exportDraft(surveyId)
+      toast(dirty ? "已导出上次保存的草稿（未保存修改不包含）" : "草稿 JSON 已导出", "success")
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "导出失败", "error")
+    } finally {
+      setExportingDraft(false)
     }
   }
 
@@ -505,37 +530,7 @@ export function SurveyEditorPage() {
     )
   }
 
-  if (surveyId !== null && surveyState !== "draft") {
-    return (
-      <div className="flex flex-col gap-5">
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon-sm" onPress={() => navigate("/")} aria-label="返回">
-            <ArrowLeft className="size-4" />
-          </Button>
-          <h1 className="font-heading text-xl font-semibold">问卷已发布</h1>
-          <StatusBadge state={surveyState} />
-        </div>
-        <div className="fd-surface flex flex-col items-start gap-3 rounded-xl p-6">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <Info className="size-4 text-primary" />
-            已发布的问卷不能再修改题目与基本信息
-          </div>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            你仍然可以在统计页面调整截止时间、最大份数、结束问卷，或创建临时查看账户。
-          </p>
-          <div className="mt-1 flex gap-2">
-            <Button size="sm" onPress={() => navigate(`/surveys/${surveyId}/stats`)}>
-              <BarChart3 className="size-4" />
-              查看统计
-            </Button>
-            <Button size="sm" variant="outline" onPress={() => navigate("/")}>
-              返回列表
-            </Button>
-          </div>
-        </div>
-      </div>
-    )
-  }
+  const isRepublish = surveyId !== null && surveyState !== "draft"
 
   return (
     <div className="flex flex-col gap-5">
@@ -545,10 +540,15 @@ export function SurveyEditorPage() {
             <ArrowLeft className="size-4" />
           </Button>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-heading text-xl font-semibold tracking-tight">
-                {surveyId === null ? "新建问卷" : "编辑问卷草稿"}
+                {surveyId === null
+                  ? "新建问卷"
+                  : isRepublish
+                    ? "编辑问卷（重新发布后生效）"
+                    : "编辑问卷草稿"}
               </h1>
+              {isRepublish ? <StatusBadge state={surveyState} /> : null}
               {dirty ? (
                 <Badge variant="outline" className="h-5 border-warning/30 bg-warning/10 px-1.5 text-[10px] text-warning">
                   未保存的修改
@@ -556,28 +556,59 @@ export function SurveyEditorPage() {
               ) : null}
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              保存草稿后可继续修改；发布后题目将锁定，填写者即可开始作答。
+              {isRepublish
+                ? "修改后点击“重新发布”才生效；重新发布将清空已有答卷并重新开放该问卷。"
+                : "保存草稿后可继续修改；发布后也可再次编辑并重新发布，但会清空已有答卷。"}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onPress={() => void saveDraft()}
-            isDisabled={saving || publishing}
-          >
-            {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-            保存草稿
-          </Button>
-          <Button
-            size="sm"
-            onPress={requestPublish}
-            isDisabled={saving || publishing}
-          >
-            {publishing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-            发布问卷
-          </Button>
+          {isRepublish ? (
+            <>
+              <Button variant="outline" size="sm" onPress={() => navigate("/")}>
+                返回列表
+              </Button>
+              <Button size="sm" onPress={requestPublish} isDisabled={saving || publishing}>
+                {publishing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+                重新发布
+              </Button>
+            </>
+          ) : (
+            <>
+              {surveyId !== null ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onPress={() => void handleExportDraft()}
+                  isDisabled={saving || publishing || exportingDraft}
+                >
+                  {exportingDraft ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Download className="size-4" />
+                  )}
+                  导出 JSON
+                </Button>
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                onPress={() => void saveDraft()}
+                isDisabled={saving || publishing}
+              >
+                {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存草稿
+              </Button>
+              <Button
+                size="sm"
+                onPress={requestPublish}
+                isDisabled={saving || publishing}
+              >
+                {publishing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+                发布问卷
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
@@ -960,27 +991,49 @@ export function SurveyEditorPage() {
         <Button variant="outline" size="sm" onPress={() => navigate("/")}>
           返回列表
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onPress={() => void saveDraft()}
-          isDisabled={saving || publishing}
-        >
-          {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-          保存草稿
-        </Button>
-        <Button size="sm" onPress={requestPublish} isDisabled={saving || publishing}>
-          {publishing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-          发布问卷
-        </Button>
+        {isRepublish ? (
+          <Button size="sm" onPress={requestPublish} isDisabled={saving || publishing}>
+            {publishing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+            重新发布
+          </Button>
+        ) : (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onPress={() => void saveDraft()}
+              isDisabled={saving || publishing}
+            >
+              {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+              保存草稿
+            </Button>
+            <Button size="sm" onPress={requestPublish} isDisabled={saving || publishing}>
+              {publishing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+              发布问卷
+            </Button>
+          </>
+        )}
       </div>
 
       <ConfirmDialog
         open={confirmPublish}
         onOpenChange={setConfirmPublish}
-        title="发布这份问卷？"
-        description="发布后填写者即可通过链接作答，题目与基本信息将被锁定（仍可调整截止时间、最大份数与手动结束问卷）。确认发布？"
-        confirmLabel="确认发布"
+        title={isRepublish ? "重新发布这份问卷？" : "发布这份问卷？"}
+        description={
+          isRepublish
+            ? responseCount > 0
+              ? `当前已有 ${responseCount} 份答卷。重新发布将清空全部已有答卷、通行证与统计并重新开放该问卷，修改后的内容立即生效且无法恢复。确认重新发布？`
+              : "重新发布后修改后的内容将立即生效，并重新开放该问卷（请确认截止时间与最大份数设置仍然有效）。"
+            : "发布后填写者即可通过链接作答，之后仍可编辑并重新发布（重新发布会清空已有答卷）。确认发布？"
+        }
+        confirmLabel={
+          isRepublish
+            ? responseCount > 0
+              ? "重新发布并清空答卷"
+              : "确认重新发布"
+            : "确认发布"
+        }
+        variant={isRepublish && responseCount > 0 ? "destructive" : "default"}
         onConfirm={doPublish}
       />
     </div>

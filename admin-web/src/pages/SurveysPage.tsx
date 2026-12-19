@@ -6,6 +6,7 @@ import {
   CircleAlert,
   ClipboardList,
   Clock,
+  Download,
   KeyRound,
   Link2,
   ListChecks,
@@ -14,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Upload,
   Users,
 } from "lucide-react"
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -43,6 +45,9 @@ export function SurveysPage() {
   const [refreshing, setRefreshing] = React.useState(false)
   const [error, setError] = React.useState("")
   const [deleteTarget, setDeleteTarget] = React.useState<Survey | null>(null)
+  const [importing, setImporting] = React.useState(false)
+  const [exportingId, setExportingId] = React.useState<number | null>(null)
+  const fileInputRef = React.useRef<HTMLInputElement>(null)
 
   const isAdmin = user?.role === "admin"
 
@@ -116,6 +121,55 @@ export function SurveysPage() {
     }
   }
 
+  const handleImportFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ""
+    if (!file) return
+    if (file.size > 200 * 1024) {
+      toast("JSON 文件过大（最大 200KB）", "error")
+      return
+    }
+    setImporting(true)
+    try {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(await file.text())
+      } catch {
+        throw new Error("JSON 语法错误，无法解析文件")
+      }
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        (parsed as { format?: unknown }).format !== "aletheia-survey" ||
+        (parsed as { version?: unknown }).version !== 1 ||
+        !(parsed as { survey?: unknown }).survey ||
+        typeof (parsed as { survey?: unknown }).survey !== "object"
+      ) {
+        throw new Error("不是有效的 Aletheia 问卷草稿 JSON 文件")
+      }
+      const res = await api.importSurvey(parsed)
+      toast("已导入为新草稿", "success")
+      navigate(`/surveys/${res.survey.id}/edit`)
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "导入失败", "error")
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleExportDraft = async (survey: Survey) => {
+    if (exportingId !== null) return
+    setExportingId(survey.id)
+    try {
+      await api.exportDraft(survey.id)
+      toast("草稿 JSON 已导出", "success")
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "导出失败", "error")
+    } finally {
+      setExportingId(null)
+    }
+  }
+
   const summaryCards = [
     { label: "全部问卷", value: counts.total, icon: ListChecks },
     { label: "进行中", value: counts.open, icon: BarChart3 },
@@ -138,10 +192,28 @@ export function SurveysPage() {
             刷新
           </Button>
           {isAdmin ? (
-            <Button size="sm" onPress={() => navigate("/surveys/new")}>
-              <Plus className="size-4" />
-              新建问卷
-            </Button>
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onPress={() => fileInputRef.current?.click()}
+                isDisabled={importing}
+              >
+                {importing ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+                导入 JSON
+              </Button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => void handleImportFile(e)}
+              />
+              <Button size="sm" onPress={() => navigate("/surveys/new")}>
+                <Plus className="size-4" />
+                新建问卷
+              </Button>
+            </>
           ) : null}
         </div>
       </div>
@@ -266,13 +338,38 @@ export function SurveysPage() {
                     </Button>
                   ) : null}
                   {isAdmin && survey.state === "draft" ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="default"
+                        onPress={() => navigate(`/surveys/${survey.id}/edit`)}
+                      >
+                        <Pencil className="size-3.5" />
+                        编辑草稿
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onPress={() => void handleExportDraft(survey)}
+                        isDisabled={exportingId !== null}
+                      >
+                        {exportingId === survey.id ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Download className="size-3.5" />
+                        )}
+                        导出 JSON
+                      </Button>
+                    </>
+                  ) : null}
+                  {isAdmin && survey.state !== "draft" ? (
                     <Button
                       size="sm"
-                      variant="default"
+                      variant="outline"
                       onPress={() => navigate(`/surveys/${survey.id}/edit`)}
                     >
                       <Pencil className="size-3.5" />
-                      编辑草稿
+                      编辑 / 重新发布
                     </Button>
                   ) : null}
                   {survey.state !== "draft" ? (

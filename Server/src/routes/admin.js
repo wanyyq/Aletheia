@@ -22,6 +22,7 @@ import {
   listSurveys,
   loadQuestions,
   loadSurveyFull,
+  replaceQuestions,
   surveySummary,
   updateDraftSurvey,
 } from "../surveyService.js"
@@ -283,6 +284,137 @@ router.post("/surveys", requireAuth, requireCsrf, requireAdmin, requireJson, (re
     const tx = db.transaction(() => insertSurvey(parsed.data, now))
     const id = tx()
     res.status(201)
+    return res.json(loadSurveyFull(id))
+  } catch (err) {
+    return errorToResponseSafe(res, err)
+  }
+})
+
+function surveyPayloadFromRow(row, questions) {
+  return {
+    title: row.title,
+    intro: row.intro,
+    outro: row.outro,
+    deadlineAt: row.deadline_at,
+    maxResponses: row.max_responses,
+    strictIp: row.strict_ip === 1,
+    questions: questions.map((q) => ({
+      type: q.type,
+      title: q.title,
+      description: q.description,
+      required: q.required,
+      maxSelections: q.maxSelections,
+      placeholder: q.placeholder,
+      options: q.options.map((o) => o.label),
+    })),
+  }
+}
+
+router.get("/surveys/:id/export-draft", requireAuth, requireAdmin, exportLimiter, (req, res) => {
+  try {
+    const id = parseId(req.params.id)
+    const row = getSurveyById(id)
+    if (!row) throw new HttpError(404, "问卷不存在", "NOT_FOUND")
+    if (row.status !== "draft") {
+      throw new HttpError(409, "仅草稿状态的问卷可以导出为 JSON", "NOT_DRAFT")
+    }
+    const questions = loadQuestions(id)
+    const payload = {
+      format: "aletheia-survey",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      survey: surveyPayloadFromRow(row, questions),
+    }
+    res.setHeader("Cache-Control", "no-store")
+    res.setHeader("X-Content-Type-Options", "nosniff")
+    res.setHeader("Content-Type", "application/json; charset=utf-8")
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="aletheia-draft-${row.public_id}.json"`
+    )
+    return res.send(JSON.stringify(payload, null, 2))
+  } catch (err) {
+    return errorToResponseSafe(res, err)
+  }
+})
+
+router.post("/surveys/import", requireAuth, requireCsrf, requireAdmin, requireJson, (req, res) => {
+  try {
+    const body = req.body
+    if (!isPlainObject(body) || body.format !== "aletheia-survey") {
+      throw new HttpError(400, "JSON 文件格式不正确（缺少 format: aletheia-survey）", "INVALID_IMPORT")
+    }
+    if (body.version !== 1) {
+      throw new HttpError(400, "不支持的问卷 JSON 版本", "INVALID_IMPORT")
+    }
+    if (!isPlainObject(body.survey)) {
+      throw new HttpError(400, "JSON 文件缺少 survey 内容", "INVALID_IMPORT")
+    }
+    const parsed = validateSurveyPayload(body.survey)
+    if (!parsed.ok) return validationError(res, parsed.errors)
+    const now = Date.now()
+    const tx = db.transaction(() => insertSurvey(parsed.data, now))
+    const id = tx()
+    res.status(201)
+    return res.json(loadSurveyFull(id))
+  } catch (err) {
+    return errorToResponseSafe(res, err)
+  }
+})
+
+router.post("/surveys/:id/republish", requireAuth, requireCsrf, requireAdmin, requireJson, (req, res) => {
+  try {
+    const id = parseId(req.params.id)
+    const row = getSurveyById(id)
+    if (!row) throw new HttpError(404, "问卷不存在", "NOT_FOUND")
+    if (row.status === "draft") {
+      throw new HttpError(409, "草稿问卷请使用发布功能", "NOT_DRAFT")
+    }
+    const body = req.body
+    if (!isPlainObject(body) || !isPlainObject(body.survey)) {
+      throw new HttpError(400, "请求格式不正确", "BAD_REQUEST")
+    }
+    const parsed = validateSurveyPayload(body.survey)
+    if (!parsed.ok) return validationError(res, parsed.errors)
+    const now = Date.now()
+    const publishErrors = validatePublishable(
+      { deadline_at: parsed.data.deadlineAt, questions: parsed.data.questions },
+      now
+    )
+    if (publishErrors.length > 0) return validationError(res, publishErrors)
+    const voteCount = db
+      .prepare("SELECT COUNT(*) AS count FROM votes WHERE survey_id = ?")
+      .get(id).count
+    if (voteCount > 0 && body.confirmReset !== true) {
+      throw new HttpError(
+        409,
+        `该问卷已有 ${voteCount} 份答卷，重新发布将清空全部答卷，请确认`,
+        "RESET_CONFIRM_REQUIRED"
+      )
+    }
+    const tx = db.transaction(() => {
+      db.prepare("DELETE FROM votes WHERE survey_id = ?").run(id)
+      db.prepare("DELETE FROM passes WHERE survey_id = ?").run(id)
+      db.prepare("DELETE FROM challenges WHERE survey_id = ?").run(id)
+      db.prepare(
+        `UPDATE surveys
+         SET title = ?, intro = ?, outro = ?, deadline_at = ?, max_responses = ?, strict_ip = ?,
+             response_count = 0, status = 'published', published_at = ?, closed_at = NULL, updated_at = ?
+         WHERE id = ?`
+      ).run(
+        parsed.data.title,
+        parsed.data.intro,
+        parsed.data.outro,
+        parsed.data.deadlineAt,
+        parsed.data.maxResponses,
+        parsed.data.strictIp ? 1 : 0,
+        now,
+        now,
+        id
+      )
+      replaceQuestions(id, parsed.data.questions)
+    })
+    tx()
     return res.json(loadSurveyFull(id))
   } catch (err) {
     return errorToResponseSafe(res, err)
