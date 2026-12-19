@@ -81,7 +81,7 @@ pnpm build
 
 ### 3. 投票端 web 与 web-dist
 
-1. 编辑 `web/config.js`，把 `apiBase` 改为后端服务器地址（例如 `"https://api.example.com"`，不要以 `/` 结尾；若同域反代可留空）
+1. 编辑 `web/config.js`，把 `apiBase` 改为后端服务器地址（必须为 HTTPS，例如 `"https://api.example.com"`，不要以 `/` 结尾；本地测试可用 `http://localhost` / `http://127.0.0.1`；若同域反代可留空）
 2. 在 `Server/.env` 中设置 `PUBLIC_VOTE_BASE_URL` 为投票端最终访问地址（例如 `https://aletheia-vote.pages.dev`），后台“复制链接”会生成 `${PUBLIC_VOTE_BASE_URL}/?id=<publicId>`
 3. 在 `Server/.env` 中设置 `ALLOWED_ORIGINS` 为投票端域名（逗号分隔，例如 `https://aletheia-vote.pages.dev`；可设为 `*` 但不建议长期开放）
 4. 构建产物：
@@ -91,7 +91,7 @@ cd web
 node build.mjs   # 或 npm run build
 ```
 
-会生成 `web-dist/`（约 139 KiB < 150KB），包含：
+会生成 `web-dist/`（约 140 KiB < 150KB），包含：
 
 ```
 web-dist/
@@ -100,14 +100,16 @@ web-dist/
 ├─ app.js
 ├─ config.js
 ├─ resources/google_sans_flex.woff
-└─ vendor/gsap.min.js
+├─ vendor/gsap.min.js
+├─ _headers       (Cloudflare Pages 等静态托管的防点击劫持/安全响应头)
+└─ vercel.json    (Vercel 静态托管的同等响应头)
 ```
 
 5. 按你的计划手动加密 `web-dist` 后上传到任意 Pages 平台。注意：**每次重新构建都会用 `web/config.js` 覆盖 `web-dist/config.js`**，因此请修改 `web/config.js` 后再构建。
 
 ## 部署与反向代理
 
-- 投票端的验证 PoW 使用浏览器 Web Crypto（`crypto.subtle`），**必须通过 HTTPS 访问**（Pages 默认 HTTPS；本地测试请用 `http://localhost` 而不是局域网 IP 的 HTTP）。
+- 投票端的验证 PoW 使用浏览器 Web Crypto（`crypto.subtle`），**必须通过 HTTPS 访问**（Pages 默认 HTTPS；本地测试请用 `http://localhost` / `http://127.0.0.1` 而不是局域网 IP 的 HTTP）。投票页 CSP 的 `connect-src` 仅允许同源、HTTPS 与本地回环地址。
 - `Server/.env` 默认 `HOST=127.0.0.1`、`TRUST_PROXY=loopback`，适合 Nginx / Caddy / SSH 反代：
   ```nginx
   location / {
@@ -117,10 +119,12 @@ web-dist/
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   }
   ```
-- 如反代未透传 `Host` 导致后台 Origin 校验失败，可设置 `ADMIN_ALLOWED_ORIGINS=https://admin.example.com`。
+- **不要**在 Node 端口可被直接访问时设置 `TRUST_PROXY=true`，否则客户端可伪造 `X-Forwarded-For` 绕过 IP 限流 / 严格 IP 去重。后台 Origin 校验会比较完整协议 + 主机 + 端口，且不再信任请求自带的 `X-Forwarded-Host`；如反代未透传 `Host` / `X-Forwarded-Proto`，请设置完整的 `ADMIN_ALLOWED_ORIGINS=https://admin.example.com`。
 - HTTPS 下可设 `COOKIE_SECURE=true`（默认 `auto` 会按请求协议判断）。
-- SQLite 数据位于 `Server/data/aletheia.db`（WAL 模式，`-wal`/`-shm` 同目录）；备份请备份整个 `Server/data/`。
-- 单进程即可；频率限制默认已按校园网 NAT 场景放宽，可通过 `RATE_*` 环境变量调整。
+- 修改 `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `APP_SECRET` 后，旧的管理员会话会自动失效（需要重新登录）；临时账户会话由临时账户删除/过期控制。
+- SQLite 数据位于 `Server/data/aletheia.db`（WAL 模式，`-wal`/`-shm` 同目录）；备份请备份整个 `Server/data/`。建议单进程部署。
+- 频率限制默认已按校园网 NAT 场景放宽，可通过 `RATE_*` 环境变量调整；同时有全局请求上限与每 IP 未完成验证数量上限保护资源。
+- `admin-web/public/_headers` 与 `vercel.json` 会在构建后进入 `admin-web/dist`，静态托管时提供后台 CSP / 防框嵌响应头；由 Server 托管时由 Server 统一设置响应头。
 
 ## 环境变量速查（Server/.env）
 
@@ -141,19 +145,31 @@ web-dist/
 | `POW_DIFFICULTY` | PoW 前导零（hex 位数，1-5） | `3` |
 | `MIN_VERIFY_MS` / `MIN_SUBMIT_MS` | 最短验证 / 提交耗时 | `600` / `600` |
 | `RATE_PUBLIC_PER_MIN` 等 | 按 IP 的分钟级限流阈值 | 见 `.env.example` |
+| `RATE_LOGIN_GLOBAL_PER_MIN` | 登录全局每分钟上限 | `120` |
+| `RATE_CHALLENGE_GLOBAL_PER_MIN` / `RATE_VERIFY_GLOBAL_PER_MIN` / `RATE_SUBMIT_GLOBAL_PER_MIN` | 验证与提交的全局每分钟上限 | `12000` / `12000` / `6000` |
+| `RATE_EXPORT_PER_MIN` | 导出按 IP 分钟上限 | `12` |
+| `CHALLENGE_MAX_OUTSTANDING_PER_IP` | 每 IP 未过期挑战上限 | `500` |
 
 ## 人机验证与防刷设计
 
 1. **图形序列挑战**：服务端生成 3 个随机“形状 + 颜色”序列并渲染为 PNG 图片（不暴露答案文本/DOM），另给 6 个可点击图形选项；客户端需按图片从左到右顺序点选。
 2. **工作量证明（PoW）**：客户端对 `SHA-256(salt:answer:nonce)` 寻找满足前缀零的 nonce，为批量脚本增加成本。
 3. **一次性短期通行证**：验证通过后服务端签发随机通行证（数据库存哈希、绑定问卷 + 设备、短时效、单次核销）；未通过验证时前端不进入答题，提交时服务端无有效通行证一律拒绝。
-4. **防重复投票**：浏览器本地设备令牌（服务端 HMAC 哈希唯一约束）+ IP 频率限制；可按问卷开启“严格 IP 去重”（注意校园网 / 公司 NAT 下多用户共享出口 IP，默认关闭）。
-5. **额外校验**：蜜罐字段、最短操作耗时、服务端逐题校验题型/选项归属/必答/长度/最多可选数、提交事务内复检截止时间与份数、后台 Origin 校验 + CSRF Token、登录限流、非法 JSON / 超限请求体处理、CSV/JSON 导出流式输出。
+4. **防重复投票**：浏览器本地设备令牌（按问卷隔离存储，服务端以问卷 + 设备做 HMAC 哈希唯一约束）+ IP 频率限制；可按问卷开启“严格 IP 去重”（注意校园网 / 公司 NAT 下多用户共享出口 IP，默认关闭）。IP / UA 哈希同样按问卷隔离，避免跨问卷关联。
+5. **额外校验与资源保护**：蜜罐字段、最短操作耗时、服务端逐题校验题型/选项归属/必答/长度/最多可选数、提交事务内复检截止时间与份数、挑战原子消费防重放、后台 Origin 校验 + CSRF Token、临时密码查找索引 + 异步 scrypt 验证、登录 / 验证 / 提交 / 导出的按 IP 与全局限流、非法 JSON / 超限请求体处理、CSV/JSON 导出分批查询与流式输出、CSV 公式注入防护。
+6. **静态安全**：后台由 Server 下发 CSP / X-Frame-Options / Referrer-Policy 等安全头；投票端与后台静态托管均附 `_headers` / `vercel.json` 防点击劫持配置。
+
+### 安全边界说明
+
+- 匿名投票的“同一设备一票”本质上是**防误重复与提高刷票成本**，不是强身份认证：有意愿的攻击者可以清除本地设备标识、更换网络环境来获得新的设备标识；如需严格一人一票，请开启“严格 IP 去重”（注意 NAT 误伤）或在问卷说明中明确限制范围，并控制链接传播。
+- 自托管图形验证 + PoW 是轻量防机器人方案，不是商业级验证码服务；可通过提高 `POW_DIFFICULTY`、收紧 `RATE_*`、配合反向代理/WAF 进一步提升对抗成本。
+- 本项目推荐单进程 Node + SQLite；多实例共享数据库时请自行评估 SQLite 锁竞争与并发语义。
+- 管理员后台包含全部答卷与导出能力，请通过 SSH 隧道 / 内网 / 反向代理访问控制保护，不要把 `/admin/` 暴露给不受信任网络。
 
 ## 测试
 
 ```bash
-# 后端冒烟测试（使用临时数据库，74 项检查，测试后自动清理）
+# 后端冒烟测试（使用临时数据库，82 项检查，测试后自动清理）
 cd Server
 npm test
 

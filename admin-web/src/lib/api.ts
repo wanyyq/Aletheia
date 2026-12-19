@@ -70,6 +70,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
         if (data.code) code = data.code
         details = data.details
       } catch {
+        message = `请求失败（${res.status}）`
       }
       if (res.status === 401 && !path.startsWith("/login")) {
         window.dispatchEvent(new Event("aletheia:unauthorized"))
@@ -341,6 +342,7 @@ export const api = {
           const data = (await res.json()) as { error?: string }
           if (data.error) message = data.error
         } catch {
+          message = `导出失败（${res.status}）`
         }
         if (res.status === 401) {
           window.dispatchEvent(new Event("aletheia:unauthorized"))
