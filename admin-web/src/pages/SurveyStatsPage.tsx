@@ -1,18 +1,23 @@
 import * as React from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import {
+  Activity,
+  AlignLeft,
   ArrowLeft,
   Ban,
   CalendarClock,
+  CheckCircle2,
   CircleAlert,
   Clock,
   Download,
   KeyRound,
   Link2,
+  ListChecks,
   Loader2,
   Pencil,
   RefreshCw,
   Settings2,
+  TextCursorInput,
   Timer,
   Users,
 } from "lucide-react"
@@ -21,6 +26,7 @@ import { ResponsesPanel } from "@/components/responses-panel"
 import { StatusBadge } from "@/components/status-badge"
 import { TextAnswersPanel } from "@/components/text-answers-panel"
 import { useToast } from "@/components/toast"
+import { useVoteLink } from "@/components/vote-link-hook"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -34,19 +40,101 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { api, type StatsResponse, type Survey } from "@/lib/api"
+import { api, type OptionStat, type StatsResponse, type Survey } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
 import {
   QUESTION_TYPE_LABELS,
-  buildVoteUrl,
   closedReasonText,
-  copyText,
   formatDateTime,
   formatDuration,
   parseLocalInput,
   toLocalInputValue,
 } from "@/lib/format"
 import { cn } from "@/lib/utils"
+
+const QUESTION_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  single: CheckCircle2,
+  multiple: ListChecks,
+  text: TextCursorInput,
+  textarea: AlignLeft,
+}
+
+function DonutChart({ options, total }: { options: OptionStat[]; total: number }) {
+  const clamped = options.map((opt) => Math.max(0, Math.min(100, opt.percentOfResponses)))
+  const segments = options.map((opt, i) => {
+    const pct = clamped[i]
+    const offset = clamped.slice(0, i).reduce((sum, value) => sum + value, 0)
+    return { opt, pct, offset, color: `var(--chart-${(i % 5) + 1})` }
+  })
+  return (
+    <div className="relative flex size-36 shrink-0 items-center justify-center">
+      <svg viewBox="0 0 42 42" className="size-full -rotate-90" role="img" aria-label="选项占比环形图">
+        <circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--muted)" strokeWidth="4.5" />
+        {segments
+          .filter((s) => s.pct > 0)
+          .map((s) => (
+            <circle
+              key={s.opt.id}
+              cx="21"
+              cy="21"
+              r="15.9155"
+              fill="none"
+              stroke={s.color}
+              strokeWidth="4.5"
+              strokeDasharray={`${s.pct} ${100 - s.pct}`}
+              strokeDashoffset={-s.offset}
+              className="transition-all duration-500 ease-out"
+            >
+              <title>{`${s.opt.label}：${s.opt.count} 票（${s.pct.toFixed(1)}%）`}</title>
+            </circle>
+          ))}
+      </svg>
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+        <span className="font-heading text-2xl font-semibold tabular-nums">{total}</span>
+        <span className="text-[11px] text-muted-foreground">份答卷</span>
+      </div>
+    </div>
+  )
+}
+
+function TimelineChart({ timeline }: { timeline: { start: number; count: number }[] }) {
+  if (timeline.length === 0) {
+    return (
+      <div className="fd-surface-soft flex h-36 items-center justify-center rounded-lg text-sm text-muted-foreground">
+        暂无提交数据
+      </div>
+    )
+  }
+  const max = Math.max(1, ...timeline.map((t) => t.count))
+  return (
+    <div>
+      <div className="relative h-36">
+        <div className="absolute inset-0 flex items-end gap-1.5">
+          {timeline.map((bucket, i) => {
+            const height = bucket.count > 0 ? Math.max(6, (bucket.count / max) * 100) : 2
+            return (
+              <div
+                key={i}
+                className="group flex h-full min-w-0 flex-1 flex-col justify-end"
+                title={`${formatDateTime(bucket.start)} · ${bucket.count} 份`}
+              >
+                <div
+                  className="w-full rounded-t-md bg-[var(--chart-1)] transition-all duration-500 ease-out group-hover:bg-primary"
+                  style={{ height: `${height}%`, opacity: bucket.count > 0 ? 1 : 0.25 }}
+                />
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+        <span>{formatDateTime(timeline[0].start)}</span>
+        <span>峰值 {max} 份 / 时段</span>
+        <span>{formatDateTime(timeline[timeline.length - 1].start)}</span>
+      </div>
+    </div>
+  )
+}
 
 function SettingsDialog({
   survey,
@@ -179,6 +267,7 @@ export function SurveyStatsPage() {
   const navigate = useNavigate()
   const { user, meta } = useAuth()
   const { toast } = useToast()
+  const { copyVoteLink, voteLinkDialog } = useVoteLink(meta.voteBaseUrl)
   const isAdmin = user?.role === "admin"
 
   const [stats, setStats] = React.useState<StatsResponse | null>(null)
@@ -272,21 +361,6 @@ export function SurveyStatsPage() {
       toast(err instanceof Error ? err.message : "导出失败", "error")
     } finally {
       setExporting(null)
-    }
-  }
-
-  const copyShareLink = async () => {
-    if (!stats) return
-    const url = buildVoteUrl(meta.voteBaseUrl, stats.survey.publicId)
-    const ok = await copyText(url)
-    if (!ok) {
-      toast("复制失败，请手动复制链接", "error")
-      return
-    }
-    if (meta.voteBaseUrl) {
-      toast("投票链接已复制", "success")
-    } else {
-      toast("已复制问卷参数；服务器未配置 PUBLIC_VOTE_BASE_URL，请配置后再分享完整链接", "info")
     }
   }
 
@@ -406,7 +480,11 @@ export function SurveyStatsPage() {
               刷新
             </Button>
             {survey.state !== "draft" ? (
-              <Button variant="outline" size="sm" onPress={() => void copyShareLink()}>
+              <Button
+                variant="outline"
+                size="sm"
+                onPress={() => void copyVoteLink(stats.survey.publicId)}
+              >
                 <Link2 className="size-3.5" />
                 复制链接
               </Button>
@@ -494,6 +572,26 @@ export function SurveyStatsPage() {
         ))}
       </div>
 
+      <Card size="sm">
+        <CardHeader>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Activity className="size-4 text-primary" />
+                答卷提交趋势
+              </CardTitle>
+              <CardDescription className="mt-1">按时间段展示有效答卷数量</CardDescription>
+            </div>
+            <Badge variant="outline" className="h-5 px-2 text-[11px] text-muted-foreground">
+              图表视图
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <TimelineChart timeline={stats.totals.timeline || []} />
+        </CardContent>
+      </Card>
+
       <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(String(key))}>
         <TabsList>
           <TabsTrigger id="questions">题目统计</TabsTrigger>
@@ -506,77 +604,144 @@ export function SurveyStatsPage() {
               这份问卷还没有题目
             </div>
           ) : (
-            stats.questions.map((q, qi) => (
-              <Card key={q.id} size="sm">
-                <CardHeader>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="outline" className="h-5 px-1.5 font-mono text-[10px]">
-                          Q{qi + 1}
-                        </Badge>
-                        <Badge variant="secondary" className="h-5 px-2 text-[11px]">
-                          {QUESTION_TYPE_LABELS[q.type]}
-                        </Badge>
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "h-5 px-1.5 text-[10px]",
-                            q.required ? "text-foreground" : "text-muted-foreground"
-                          )}
-                        >
-                          {q.required ? "必答" : "选做"}
-                        </Badge>
+            stats.questions.map((q, qi) => {
+              const QIcon = QUESTION_ICONS[q.type] || ListChecks
+              const hasOtherInput = (q.options || []).some((o) => o.allowInput)
+              const otherLabel = q.options?.find((o) => o.allowInput)?.label || "其他"
+              return (
+                <Card key={q.id} size="sm">
+                  <CardHeader>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="flex size-6 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                            <QIcon className="size-3.5" />
+                          </span>
+                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-[10px]">
+                            Q{qi + 1}
+                          </Badge>
+                          <Badge variant="secondary" className="h-5 px-2 text-[11px]">
+                            {QUESTION_TYPE_LABELS[q.type]}
+                          </Badge>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "h-5 px-1.5 text-[10px]",
+                              q.required ? "text-foreground" : "text-muted-foreground"
+                            )}
+                          >
+                            {q.required ? "必答" : "选做"}
+                          </Badge>
+                        </div>
+                        <CardTitle className="mt-2 text-[15px] leading-snug">{q.title}</CardTitle>
+                        {q.description ? (
+                          <CardDescription className="mt-1 leading-relaxed">{q.description}</CardDescription>
+                        ) : null}
                       </div>
-                      <CardTitle className="mt-2 text-[15px] leading-snug">{q.title}</CardTitle>
-                      {q.description ? (
-                        <CardDescription className="mt-1 leading-relaxed">{q.description}</CardDescription>
-                      ) : null}
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        已答 {q.answeredCount} / {stats.totals.responses}
+                      </span>
                     </div>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      已答 {q.answeredCount} / {stats.totals.responses}
-                    </span>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  {q.type === "single" || q.type === "multiple" ? (
-                    <div className="flex flex-col gap-3">
-                      {(q.options || []).map((opt, oi) => {
-                        const width = Math.max(0, Math.min(100, opt.percentOfResponses))
-                        return (
-                          <div key={opt.id}>
-                            <div className="flex items-baseline justify-between gap-3 text-sm">
-                              <span className="min-w-0 break-words">{opt.label}</span>
-                              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                                {opt.count} 票 · 占总答卷 {opt.percentOfResponses.toFixed(1)}%
-                                {q.answeredCount > 0 && q.answeredCount !== stats.totals.responses
-                                  ? ` · 占作答 ${opt.percentOfAnswered.toFixed(1)}%`
-                                  : ""}
-                              </span>
-                            </div>
-                            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted">
-                              <div
-                                className="h-full rounded-full transition-all duration-500 ease-out"
-                                style={{
-                                  width: `${width}%`,
-                                  backgroundColor: `var(--chart-${(oi % 5) + 1})`,
-                                }}
-                              />
+                  </CardHeader>
+                  <CardContent>
+                    {q.type === "single" || q.type === "multiple" ? (
+                      <div className="flex flex-col gap-4">
+                        {q.type === "single" ? (
+                          <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+                            <DonutChart options={q.options || []} total={stats.totals.responses} />
+                            <div className="flex flex-1 flex-col gap-2.5">
+                              {(q.options || []).map((opt, oi) => (
+                                <div
+                                  key={opt.id}
+                                  className="flex items-center justify-between gap-3 text-sm"
+                                >
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <span
+                                      className="size-2.5 shrink-0 rounded-full"
+                                      style={{ backgroundColor: `var(--chart-${(oi % 5) + 1})` }}
+                                    />
+                                    <span className="min-w-0 break-words">
+                                      {opt.label}
+                                      {opt.allowInput ? (
+                                        <Badge
+                                          variant="outline"
+                                          className="ml-1.5 h-4 px-1 align-middle text-[10px]"
+                                        >
+                                          可填写
+                                        </Badge>
+                                      ) : null}
+                                    </span>
+                                  </span>
+                                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                                    {opt.count} 票 · {opt.percentOfResponses.toFixed(1)}%
+                                  </span>
+                                </div>
+                              ))}
                             </div>
                           </div>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <TextAnswersPanel
-                      surveyId={surveyId}
-                      questionId={q.id}
-                      refreshTick={tick}
-                    />
-                  )}
-                </CardContent>
-              </Card>
-            ))
+                        ) : (
+                          <div className="flex flex-col gap-3">
+                            {(q.options || []).map((opt, oi) => {
+                              const width = Math.max(0, Math.min(100, opt.percentOfResponses))
+                              return (
+                                <div key={opt.id}>
+                                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                                    <span className="min-w-0 break-words">
+                                      {opt.label}
+                                      {opt.allowInput ? (
+                                        <Badge
+                                          variant="outline"
+                                          className="ml-1.5 h-4 px-1 align-middle text-[10px]"
+                                        >
+                                          可填写
+                                        </Badge>
+                                      ) : null}
+                                    </span>
+                                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                                      {opt.count} 票 · 占总答卷 {opt.percentOfResponses.toFixed(1)}%
+                                      {q.answeredCount > 0 && q.answeredCount !== stats.totals.responses
+                                        ? ` · 占作答 ${opt.percentOfAnswered.toFixed(1)}%`
+                                        : ""}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted">
+                                    <div
+                                      className="h-full rounded-full transition-all duration-500 ease-out"
+                                      style={{
+                                        width: `${width}%`,
+                                        backgroundColor: `var(--chart-${(oi % 5) + 1})`,
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                        {hasOtherInput ? (
+                          <div className="border-t border-border/60 pt-3">
+                            <div className="mb-2 text-xs font-medium text-muted-foreground">
+                              “{otherLabel}”填写内容
+                            </div>
+                            <TextAnswersPanel
+                              surveyId={surveyId}
+                              questionId={q.id}
+                              refreshTick={tick}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <TextAnswersPanel
+                        surveyId={surveyId}
+                        questionId={q.id}
+                        refreshTick={tick}
+                      />
+                    )}
+                  </CardContent>
+                </Card>
+              )
+            })
           )}
         </TabsContent>
 
@@ -608,6 +773,7 @@ export function SurveyStatsPage() {
         variant="destructive"
         onConfirm={handleClose}
       />
+      {voteLinkDialog}
     </div>
   )
 }

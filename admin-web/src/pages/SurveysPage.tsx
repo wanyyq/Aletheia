@@ -21,6 +21,7 @@ import {
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { StatusBadge } from "@/components/status-badge"
 import { useToast } from "@/components/toast"
+import { useVoteLink } from "@/components/vote-link-hook"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -34,12 +35,13 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { api, type Survey } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
-import { buildVoteUrl, copyText, formatDateTime } from "@/lib/format"
+import { formatDateTime } from "@/lib/format"
 
 export function SurveysPage() {
   const navigate = useNavigate()
   const { user, meta } = useAuth()
   const { toast } = useToast()
+  const { copyVoteLink, voteLinkDialog } = useVoteLink(meta.voteBaseUrl)
   const [surveys, setSurveys] = React.useState<Survey[]>([])
   const [loading, setLoading] = React.useState(true)
   const [refreshing, setRefreshing] = React.useState(false)
@@ -95,20 +97,6 @@ export function SurveysPage() {
     const closed = surveys.filter((s) => s.state === "closed").length
     return { total: surveys.length, open, draft, closed }
   }, [surveys])
-
-  const copyShareLink = async (survey: Survey) => {
-    const url = buildVoteUrl(meta.voteBaseUrl, survey.publicId)
-    const ok = await copyText(url)
-    if (!ok) {
-      toast("复制失败，请手动复制链接", "error")
-      return
-    }
-    if (meta.voteBaseUrl) {
-      toast("投票链接已复制", "success")
-    } else {
-      toast("已复制问卷参数；服务器未配置 PUBLIC_VOTE_BASE_URL，请配置后再分享完整链接", "info")
-    }
-  }
 
   const handleDelete = async () => {
     if (!deleteTarget) return
@@ -373,7 +361,7 @@ export function SurveysPage() {
                     </Button>
                   ) : null}
                   {survey.state !== "draft" ? (
-                    <Button size="sm" variant="outline" onPress={() => void copyShareLink(survey)}>
+                    <Button size="sm" variant="outline" onPress={() => void copyVoteLink(survey.publicId)}>
                       <Link2 className="size-3.5" />
                       复制链接
                     </Button>
@@ -421,6 +409,7 @@ export function SurveysPage() {
         variant="destructive"
         onConfirm={handleDelete}
       />
+      {voteLinkDialog}
     </div>
   )
 }

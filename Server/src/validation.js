@@ -12,6 +12,7 @@ export const LIMITS = Object.freeze({
   maxResponses: 10_000_000,
   textShort: 200,
   textLong: 1000,
+  otherText: 200,
   tempLabel: 80,
   tempPasswordMin: 8,
   tempPasswordMax: 128,
@@ -131,12 +132,21 @@ export function validateSurveyPayload(body) {
         } else {
           const seen = new Set()
           const parsedOptions = []
+          const allowFlags = []
           raw.options.forEach((opt, oi) => {
             let label = ""
+            let allowInput = false
             if (typeof opt === "string") {
               label = sanitizeText(opt, LIMITS.optionLabel)
             } else if (isPlainObject(opt) && typeof opt.label === "string") {
               label = sanitizeText(opt.label, LIMITS.optionLabel)
+              if (opt.allowInput !== undefined) {
+                if (typeof opt.allowInput !== "boolean") {
+                  errors.push(`${qn}第 ${oi + 1} 个选项的“其他可填写”设置格式不正确`)
+                } else {
+                  allowInput = opt.allowInput
+                }
+              }
             }
             if (!label) {
               errors.push(`${qn}第 ${oi + 1} 个选项不能为空`)
@@ -152,8 +162,27 @@ export function validateSurveyPayload(body) {
             }
             seen.add(label)
             parsedOptions.push(label)
+            allowFlags.push(allowInput)
           })
-          options = parsedOptions
+          let otherOptionIndex = null
+          if (raw.otherOptionIndex !== undefined && raw.otherOptionIndex !== null) {
+            if (
+              !isInteger(raw.otherOptionIndex) ||
+              raw.otherOptionIndex < 0 ||
+              raw.otherOptionIndex >= parsedOptions.length
+            ) {
+              errors.push(`${qn}“其他可填写”选项位置无效`)
+            } else {
+              otherOptionIndex = raw.otherOptionIndex
+            }
+          }
+          if (otherOptionIndex !== null) allowFlags[otherOptionIndex] = true
+          const allowCount = allowFlags.filter(Boolean).length
+          if (allowCount > 1) errors.push(`${qn}最多只能设置一个可填写的“其他”选项`)
+          options = parsedOptions.map((label, i) => ({
+            label,
+            allowInput: allowFlags[i] === true,
+          }))
         }
         if (maxSelections !== null && options.length >= 2) {
           if (maxSelections < 2 || maxSelections > options.length) {
@@ -169,6 +198,9 @@ export function validateSurveyPayload(body) {
         }
         if (raw.maxSelections !== undefined && raw.maxSelections !== null) {
           errors.push(`${qn}是填空题/问答题，不能设置最多可选数`)
+        }
+        if (raw.otherOptionIndex !== undefined && raw.otherOptionIndex !== null) {
+          errors.push(`${qn}是填空题/问答题，不能设置“其他可填写”选项`)
         }
       }
 
@@ -254,7 +286,21 @@ export function validateAnswers(questions, rawAnswers) {
       if (q.type === "multiple" && q.maxSelections !== null && ids.length > q.maxSelections) {
         return { ok: false, error: `题目${label}最多只能选择 ${q.maxSelections} 项` }
       }
-      entries.push({ questionId: q.id, optionIds: JSON.stringify(ids), textValue: null })
+      const otherOption = q.options.find((o) => o.allowInput === true)
+      let otherText = null
+      if (otherOption && ids.includes(otherOption.id)) {
+        if (!raw || typeof raw.otherText !== "string") {
+          return { ok: false, error: `请填写题目${label}中“其他”的具体内容` }
+        }
+        otherText = sanitizeText(raw.otherText, LIMITS.otherText)
+        if (!otherText) {
+          return { ok: false, error: `请填写题目${label}中“其他”的具体内容` }
+        }
+        if (otherText.length > LIMITS.otherText) {
+          return { ok: false, error: `题目${label}的“其他”内容不能超过 ${LIMITS.otherText} 个字符` }
+        }
+      }
+      entries.push({ questionId: q.id, optionIds: JSON.stringify(ids), textValue: otherText })
     } else {
       let text = ""
       if (raw && raw.text !== undefined && raw.text !== null) {

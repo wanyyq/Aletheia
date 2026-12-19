@@ -667,6 +667,158 @@ try {
     )
   }
 
+  console.log("== 选择题“其他可填写” ==")
+  {
+    const otherPayload = {
+      ...baseSurveyPayload,
+      title: "其他可填写测试",
+      questions: [
+        {
+          type: "single",
+          title: "单选其他",
+          description: "",
+          required: true,
+          maxSelections: null,
+          placeholder: "",
+          options: ["满意", "不满意", "其他"],
+          otherOptionIndex: 2,
+        },
+        {
+          type: "multiple",
+          title: "多选其他",
+          description: "",
+          required: true,
+          maxSelections: 3,
+          placeholder: "",
+          options: ["A", "B", "其他原因"],
+          otherOptionIndex: 2,
+        },
+      ],
+    }
+    const pub = await createAndPublish(otherPayload)
+    const sid = pub.survey.id
+    const pid = pub.survey.publicId
+    const publicSurvey = (await request(`/api/public/surveys/${pid}`)).json
+    const qSingle = publicSurvey.questions[0]
+    const qMulti = publicSurvey.questions[1]
+    check(
+      "公开选项带 allowInput",
+      qSingle.options[2].allowInput === true &&
+        qSingle.options[0].allowInput === false &&
+        qMulti.options[2].allowInput === true
+    )
+    const pv = await passVerification(pid, "8".repeat(32))
+    check("其他可填写测试设备验证通过", pv.verify?.res?.status === 200)
+    const missingOther = await request(`/api/public/surveys/${pid}/submit`, {
+      method: "POST",
+      body: {
+        deviceId: "8".repeat(32),
+        pass: pv.verify.json.pass,
+        answers: [
+          { questionId: qSingle.id, optionIds: [qSingle.options[2].id] },
+          { questionId: qMulti.id, optionIds: [qMulti.options[0].id] },
+        ],
+      },
+    })
+    check(
+      "选择其他但未填写被拒绝",
+      missingOther.res.status === 400 && missingOther.json?.code === "VALIDATION_ERROR",
+      missingOther.json
+    )
+    const okSubmit = await request(`/api/public/surveys/${pid}/submit`, {
+      method: "POST",
+      body: {
+        deviceId: "8".repeat(32),
+        pass: pv.verify.json.pass,
+        answers: [
+          {
+            questionId: qSingle.id,
+            optionIds: [qSingle.options[2].id],
+            otherText: "其他满意原因",
+          },
+          {
+            questionId: qMulti.id,
+            optionIds: [qMulti.options[0].id, qMulti.options[2].id],
+            otherText: "补充原因",
+          },
+        ],
+      },
+    })
+    check("带其他内容提交成功", okSubmit.res.status === 200, okSubmit.json)
+    const stats = await request(`/api/admin/surveys/${sid}/stats`, {
+      headers: { Cookie: adminCookie },
+    })
+    const singleStat = stats.json?.questions?.find((q) => q.id === qSingle.id)
+    check(
+      "统计保留 allowInput 并正确计数",
+      singleStat?.options?.[2]?.allowInput === true && singleStat?.options?.[2]?.count === 1,
+      singleStat
+    )
+    const otherTexts = await request(
+      `/api/admin/surveys/${sid}/questions/${qSingle.id}/text?page=1&pageSize=10`,
+      { headers: { Cookie: adminCookie } }
+    )
+    check(
+      "可查询选择题的其他填写内容",
+      otherTexts.res.status === 200 &&
+        otherTexts.json?.total === 1 &&
+        otherTexts.json?.items?.[0]?.text === "其他满意原因",
+      otherTexts.json
+    )
+    const responses = await request(`/api/admin/surveys/${sid}/responses?page=1&pageSize=20`, {
+      headers: { Cookie: adminCookie },
+    })
+    const voteId = responses.json?.items?.[0]?.id
+    const detail = await request(`/api/admin/surveys/${sid}/responses/${voteId}`, {
+      headers: { Cookie: adminCookie },
+    })
+    check(
+      "答卷详情包含其他填写内容",
+      detail.json?.response?.answers?.[0]?.text === "其他满意原因" &&
+        detail.json?.response?.answers?.[1]?.text === "补充原因",
+      detail.json
+    )
+    const rawCsv = await fetch(`${base}/api/admin/surveys/${sid}/export?format=csv`, {
+      headers: { Cookie: adminCookie },
+    })
+    const csvText = Buffer.from(await rawCsv.arrayBuffer()).toString("utf8")
+    check("CSV 导出包含其他填写内容", csvText.includes("其他：其他满意原因"), csvText.slice(0, 400))
+    const jsonExport = await request(`/api/admin/surveys/${sid}/export?format=json`, {
+      headers: { Cookie: adminCookie },
+    })
+    const exportedSingle = jsonExport.json?.responses?.[0]?.answers?.find(
+      (a) => a.questionId === qSingle.id
+    )
+    check("JSON 导出包含 otherText", exportedSingle?.otherText === "其他满意原因", exportedSingle)
+
+    const otherDraft = await request("/api/admin/surveys", {
+      method: "POST",
+      ...adminOpts(),
+      body: otherPayload,
+    })
+    const otherDraftId = otherDraft.json?.survey?.id
+    const otherExport = await request(`/api/admin/surveys/${otherDraftId}/export-draft`, {
+      headers: { Cookie: adminCookie },
+    })
+    check(
+      "草稿导出包含 otherOptionIndex",
+      otherExport.json?.survey?.questions?.[0]?.otherOptionIndex === 2,
+      otherExport.json?.survey?.questions?.[0]
+    )
+    const otherImport = await request("/api/admin/surveys/import", {
+      method: "POST",
+      ...adminOpts(),
+      body: { ...otherExport.json, survey: { ...otherExport.json.survey, title: "其他导入草稿" } },
+    })
+    check(
+      "草稿导入保留 allowInput 标记",
+      otherImport.res.status === 201 &&
+        otherImport.json?.questions?.[0]?.options?.[2]?.allowInput === true &&
+        otherImport.json?.questions?.[0]?.options?.[0]?.allowInput === false,
+      otherImport.json
+    )
+  }
+
   console.log("== 严格 IP、最大份数与截止时间 ==")
   {
     const strictPayload = {

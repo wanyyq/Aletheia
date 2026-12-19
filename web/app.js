@@ -16,6 +16,7 @@
     survey: null,
     deviceId: "",
     answers: new Map(),
+    otherTexts: new Map(),
     index: 0,
     pass: null,
     passExpiresAt: 0,
@@ -311,7 +312,7 @@
       for (var i = 0; i < raw.options.length; i++) {
         var o = raw.options[i]
         if (!o || !Number.isInteger(Number(o.id)) || typeof o.label !== "string") return null
-        options.push({ id: Number(o.id), label: o.label })
+        options.push({ id: Number(o.id), label: o.label, allowInput: o.allowInput === true })
       }
       if (raw.type === "multiple" && Number.isInteger(raw.maxSelections) && raw.maxSelections >= 2) {
         maxSelections = raw.maxSelections
@@ -340,6 +341,29 @@
     return typeof value !== "string" || value.trim() === ""
   }
 
+  function findOtherOption(q) {
+    if (!q.options) return null
+    for (var i = 0; i < q.options.length; i++) {
+      if (q.options[i].allowInput) return q.options[i]
+    }
+    return null
+  }
+
+  function getOtherValidationError(q, value) {
+    if (q.type !== "single" && q.type !== "multiple") return ""
+    var otherOpt = findOtherOption(q)
+    if (!otherOpt) return ""
+    var selected =
+      q.type === "single"
+        ? value === otherOpt.id
+        : Array.isArray(value) && value.indexOf(otherOpt.id) >= 0
+    if (!selected) return ""
+    var t = state.otherTexts.get(q.id)
+    if (typeof t !== "string" || !t.trim()) return "请填写“其他”选项的具体内容。"
+    if (t.trim().length > 200) return "“其他”内容不能超过 200 个字符。"
+    return ""
+  }
+
   function buildPayloadAnswers() {
     var out = []
     var qs = state.survey ? state.survey.questions : []
@@ -347,9 +371,25 @@
       var q = qs[i]
       var val = state.answers.get(q.id)
       if (q.type === "single") {
-        if (val !== null && val !== undefined) out.push({ questionId: q.id, optionIds: [val] })
+        if (val !== null && val !== undefined) {
+          var singleEntry = { questionId: q.id, optionIds: [val] }
+          var singleOther = findOtherOption(q)
+          if (singleOther && val === singleOther.id) {
+            var singleText = state.otherTexts.get(q.id)
+            singleEntry.otherText = typeof singleText === "string" ? singleText.trim() : ""
+          }
+          out.push(singleEntry)
+        }
       } else if (q.type === "multiple") {
-        if (Array.isArray(val) && val.length > 0) out.push({ questionId: q.id, optionIds: val.slice() })
+        if (Array.isArray(val) && val.length > 0) {
+          var multiEntry = { questionId: q.id, optionIds: val.slice() }
+          var multiOther = findOtherOption(q)
+          if (multiOther && val.indexOf(multiOther.id) >= 0) {
+            var multiText = state.otherTexts.get(q.id)
+            multiEntry.otherText = typeof multiText === "string" ? multiText.trim() : ""
+          }
+          out.push(multiEntry)
+        }
       } else {
         var text = typeof val === "string" ? val.trim() : ""
         if (text) out.push({ questionId: q.id, text: text })
@@ -766,8 +806,15 @@
     }
 
     var answerArea = null
+    var otherInput = null
+    var otherBox = null
+    var otherOptionId = null
     if (q.type === "single") {
       var radioGroup = h("div", { class: "options", role: "radiogroup", "aria-label": q.title })
+      function refreshSingleOther() {
+        if (!otherBox) return
+        otherBox.classList.toggle("hidden", state.answers.get(q.id) !== otherOptionId)
+      }
       q.options.forEach(function (opt) {
         var selected = value === opt.id
         var btn = h(
@@ -781,6 +828,25 @@
           h("span", { class: "opt-mark" }),
           h("span", { class: "opt-text", text: opt.label })
         )
+        if (opt.allowInput) {
+          otherOptionId = opt.id
+          otherInput = h("input", {
+            class: "duo-input opt-other-input",
+            type: "text",
+            maxlength: 200,
+            placeholder: "请填写具体内容…",
+            autocomplete: "off",
+            "aria-label": q.title + " - 其他内容",
+          })
+          otherInput.value =
+            typeof state.otherTexts.get(q.id) === "string" ? state.otherTexts.get(q.id) : ""
+          otherInput.addEventListener("input", function () {
+            state.otherTexts.set(q.id, otherInput.value)
+            clearError()
+          })
+          otherBox = h("div", { class: "opt-other" }, otherInput)
+          focusEl = otherInput
+        }
         btn.addEventListener("click", function () {
           state.answers.set(q.id, opt.id)
           var nodes = radioGroup.querySelectorAll(".opt")
@@ -789,15 +855,30 @@
             nodes[k].classList.toggle("selected", on)
             nodes[k].setAttribute("aria-checked", on ? "true" : "false")
           }
+          refreshSingleOther()
+          if (opt.allowInput && otherInput) {
+            try {
+              otherInput.focus()
+            } catch (e) {
+              // ignore
+            }
+          }
           pop(btn)
           clearError()
         })
         radioGroup.appendChild(btn)
+        if (otherBox && opt.allowInput) radioGroup.appendChild(otherBox)
       })
+      refreshSingleOther()
       answerArea = radioGroup
     } else if (q.type === "multiple") {
       var checkGroup = h("div", { class: "options", role: "group", "aria-label": q.title })
       var current = Array.isArray(value) ? value : []
+      function refreshMultiOther() {
+        if (!otherBox) return
+        var arr = Array.isArray(state.answers.get(q.id)) ? state.answers.get(q.id) : []
+        otherBox.classList.toggle("hidden", arr.indexOf(otherOptionId) < 0)
+      }
       q.options.forEach(function (opt) {
         var selected = current.indexOf(opt.id) >= 0
         var btn = h(
@@ -811,6 +892,25 @@
           h("span", { class: "opt-mark" }),
           h("span", { class: "opt-text", text: opt.label })
         )
+        if (opt.allowInput) {
+          otherOptionId = opt.id
+          otherInput = h("input", {
+            class: "duo-input opt-other-input",
+            type: "text",
+            maxlength: 200,
+            placeholder: "请填写具体内容…",
+            autocomplete: "off",
+            "aria-label": q.title + " - 其他内容",
+          })
+          otherInput.value =
+            typeof state.otherTexts.get(q.id) === "string" ? state.otherTexts.get(q.id) : ""
+          otherInput.addEventListener("input", function () {
+            state.otherTexts.set(q.id, otherInput.value)
+            clearError()
+          })
+          otherBox = h("div", { class: "opt-other" }, otherInput)
+          focusEl = otherInput
+        }
         btn.addEventListener("click", function () {
           var arr = Array.isArray(state.answers.get(q.id)) ? state.answers.get(q.id).slice() : []
           var pos = arr.indexOf(opt.id)
@@ -830,11 +930,23 @@
             nodes[k].classList.toggle("selected", on)
             nodes[k].setAttribute("aria-checked", on ? "true" : "false")
           }
-          if (pos < 0) pop(btn)
+          refreshMultiOther()
+          if (pos < 0) {
+            pop(btn)
+            if (opt.allowInput && otherInput) {
+              try {
+                otherInput.focus()
+              } catch (e) {
+                // ignore
+              }
+            }
+          }
           clearError()
         })
         checkGroup.appendChild(btn)
+        if (otherBox && opt.allowInput) checkGroup.appendChild(otherBox)
       })
+      refreshMultiOther()
       answerArea = checkGroup
     } else if (q.type === "text") {
       var input = h("input", {
@@ -890,6 +1002,15 @@
             i,
             i < safeIndex ? "back" : "forward",
             "「" + qq.title + "」是必答题，请作答后再提交。"
+          )
+          return
+        }
+        var otherErr = getOtherValidationError(qq, state.answers.get(qq.id))
+        if (otherErr) {
+          renderQuestion(
+            i,
+            i < safeIndex ? "back" : "forward",
+            "「" + qq.title + "」：" + otherErr
           )
           return
         }
@@ -960,6 +1081,18 @@
       if (q.required && isEmptyAnswer(q, state.answers.get(q.id))) {
         showError("这道题是必答题，请作答后再继续。", answerArea || card)
         if (focusEl) focusEl.focus()
+        return
+      }
+      var otherErr = getOtherValidationError(q, state.answers.get(q.id))
+      if (otherErr) {
+        showError(otherErr, otherInput || answerArea || card)
+        if (otherInput) {
+          try {
+            otherInput.focus()
+          } catch (e) {
+            // ignore
+          }
+        }
         return
       }
       clearError()
@@ -1051,6 +1184,7 @@
   async function init() {
     state.deviceId = ""
     state.answers = new Map()
+    state.otherTexts = new Map()
     state.index = 0
     state.pass = null
     state.passExpiresAt = 0

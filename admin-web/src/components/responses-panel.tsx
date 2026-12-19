@@ -262,15 +262,23 @@ export function ResponsesPanel({
                 <div className="mt-2.5 text-sm">
                   {answer.type === "single" || answer.type === "multiple" ? (
                     answer.labels.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {answer.labels.map((label, i) => (
-                          <span
-                            key={`${label}-${i}`}
-                            className="rounded-md border border-border/60 bg-background px-2 py-1 text-[13px]"
-                          >
-                            {label}
-                          </span>
-                        ))}
+                      <div className="flex flex-col gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {answer.labels.map((label, i) => (
+                            <span
+                              key={`${label}-${i}`}
+                              className="rounded-md border border-border/60 bg-background px-2 py-1 text-[13px]"
+                            >
+                              {label}
+                            </span>
+                          ))}
+                        </div>
+                        {answer.text ? (
+                          <div className="rounded-md border border-border/60 bg-background px-2.5 py-2 text-[13px]">
+                            <span className="text-muted-foreground">其他内容：</span>
+                            {answer.text}
+                          </div>
+                        ) : null}
                       </div>
                     ) : (
                       <span className="text-muted-foreground">未作答</span>

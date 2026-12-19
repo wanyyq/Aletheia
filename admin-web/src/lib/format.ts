@@ -37,6 +37,42 @@ export function buildVoteUrl(voteBaseUrl: string, publicId: string): string {
   return base ? `${base}/${query}` : query
 }
 
+const VOTE_BASE_STORAGE_KEY = "aletheia_vote_base_v1"
+
+export function normalizeVoteBase(input: string): string | null {
+  let raw = input.trim()
+  if (!raw) return null
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) raw = `https://${raw}`
+  let parsed: URL
+  try {
+    parsed = new URL(raw)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null
+  const localHosts = ["localhost", "127.0.0.1", "::1", "[::1]"]
+  if (parsed.protocol === "http:" && !localHosts.includes(parsed.hostname)) return null
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return null
+  return (parsed.origin + parsed.pathname).replace(/\/+$/, "")
+}
+
+export function getStoredVoteBase(): string {
+  try {
+    const value = localStorage.getItem(VOTE_BASE_STORAGE_KEY)
+    return value ? normalizeVoteBase(value) || "" : ""
+  } catch {
+    return ""
+  }
+}
+
+export function saveStoredVoteBase(base: string) {
+  try {
+    localStorage.setItem(VOTE_BASE_STORAGE_KEY, base)
+  } catch {
+    // storage unavailable
+  }
+}
+
 export async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard && window.isSecureContext) {

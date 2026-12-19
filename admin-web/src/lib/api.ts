@@ -98,6 +98,7 @@ export type QuestionType = "single" | "multiple" | "text" | "textarea"
 export interface ApiOption {
   id: number
   label: string
+  allowInput: boolean
 }
 
 export interface ApiQuestion {
@@ -147,6 +148,7 @@ export interface SurveyPayloadQuestion {
   maxSelections: number | null
   placeholder: string
   options: string[]
+  otherOptionIndex: number | null
 }
 
 export interface SurveyPayload {
@@ -176,6 +178,7 @@ export interface MeResponse {
 export interface OptionStat {
   id: number
   label: string
+  allowInput: boolean
   count: number
   percentOfResponses: number
   percentOfAnswered: number
@@ -200,6 +203,7 @@ export interface StatsResponse {
     avgDurationMs: number | null
     firstAt: number | null
     lastAt: number | null
+    timeline?: { start: number; count: number }[]
   }
   questions: QuestionStat[]
 }

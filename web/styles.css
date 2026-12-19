@@ -532,6 +532,16 @@ button {
   overflow-wrap: anywhere;
 }
 
+.opt-other {
+  padding: 0 2px;
+}
+
+.opt-other-input {
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+
 /* ================= 输入框 ================= */
 .duo-input {
   width: 100%;

@@ -60,7 +60,7 @@ export function loadQuestions(surveyId) {
   if (questions.length === 0) return []
   const options = db
     .prepare(
-      `SELECT o.id, o.question_id, o.position, o.label
+      `SELECT o.id, o.question_id, o.position, o.label, o.allow_input
        FROM options o JOIN questions q ON q.id = o.question_id
        WHERE q.survey_id = ? ORDER BY o.position ASC, o.id ASC`
     )
@@ -72,7 +72,12 @@ export function loadQuestions(surveyId) {
       arr = []
       byQuestion.set(opt.question_id, arr)
     }
-    arr.push({ id: opt.id, label: opt.label, position: opt.position })
+    arr.push({
+      id: opt.id,
+      label: opt.label,
+      position: opt.position,
+      allowInput: opt.allow_input === 1,
+    })
   }
   return questions.map((q) => ({
     id: q.id,
@@ -97,7 +102,11 @@ export function formatQuestionForAdmin(q, index) {
     required: q.required,
     maxSelections: q.maxSelections,
     placeholder: q.placeholder,
-    options: q.options.map((o) => ({ id: o.id, label: o.label })),
+    options: q.options.map((o) => ({
+      id: o.id,
+      label: o.label,
+      allowInput: o.allowInput === true,
+    })),
   }
 }
 
@@ -112,7 +121,11 @@ export function formatQuestionForPublic(q, index) {
     maxSelections: q.maxSelections,
     placeholder: q.placeholder,
     maxLength: q.type === "textarea" ? LIMITS.textLong : q.type === "text" ? LIMITS.textShort : null,
-    options: q.options.map((o) => ({ id: o.id, label: o.label })),
+    options: q.options.map((o) => ({
+      id: o.id,
+      label: o.label,
+      allowInput: o.allowInput === true,
+    })),
   }
 }
 
@@ -133,7 +146,7 @@ export function replaceQuestions(surveyId, questions) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   )
   const insertO = db.prepare(
-    "INSERT INTO options (question_id, position, label) VALUES (?, ?, ?)"
+    "INSERT INTO options (question_id, position, label, allow_input) VALUES (?, ?, ?, ?)"
   )
   questions.forEach((q, index) => {
     const info = insertQ.run(
@@ -147,8 +160,10 @@ export function replaceQuestions(surveyId, questions) {
       q.placeholder
     )
     if (q.type === "single" || q.type === "multiple") {
-      q.options.forEach((label, oi) => {
-        insertO.run(info.lastInsertRowid, oi, label)
+      q.options.forEach((opt, oi) => {
+        const label = typeof opt === "string" ? opt : opt.label
+        const allowInput = typeof opt === "object" && opt && opt.allowInput ? 1 : 0
+        insertO.run(info.lastInsertRowid, oi, label, allowInput)
       })
     }
   })

@@ -298,15 +298,19 @@ function surveyPayloadFromRow(row, questions) {
     deadlineAt: row.deadline_at,
     maxResponses: row.max_responses,
     strictIp: row.strict_ip === 1,
-    questions: questions.map((q) => ({
-      type: q.type,
-      title: q.title,
-      description: q.description,
-      required: q.required,
-      maxSelections: q.maxSelections,
-      placeholder: q.placeholder,
-      options: q.options.map((o) => o.label),
-    })),
+    questions: questions.map((q) => {
+      const otherIndex = q.options.findIndex((o) => o.allowInput === true)
+      return {
+        type: q.type,
+        title: q.title,
+        description: q.description,
+        required: q.required,
+        maxSelections: q.maxSelections,
+        placeholder: q.placeholder,
+        options: q.options.map((o) => o.label),
+        otherOptionIndex: otherIndex >= 0 ? otherIndex : null,
+      }
+    }),
   }
 }
 
@@ -605,6 +609,7 @@ router.get("/surveys/:id/stats", requireAuth, (req, res) => {
             return {
               id: o.id,
               label: o.label,
+              allowInput: o.allowInput === true,
               count,
               percentOfResponses: total > 0 ? (count / total) * 100 : 0,
               percentOfAnswered: answeredCount > 0 ? (count / answeredCount) * 100 : 0,
@@ -616,6 +621,32 @@ router.get("/surveys/:id/stats", requireAuth, (req, res) => {
       return { ...base, answeredCount }
     })
 
+    const timeline = []
+    if (total > 0 && agg.first_at !== null && agg.last_at !== null) {
+      const span = Math.max(0, agg.last_at - agg.first_at)
+      const bucketMs = Math.max(
+        3_600_000,
+        Math.ceil(Math.max(span, 1) / 28 / 3_600_000) * 3_600_000
+      )
+      const rows = db
+        .prepare(
+          `SELECT CAST(created_at / ? AS INTEGER) * ? AS bucket, COUNT(*) AS count
+           FROM votes WHERE survey_id = ? GROUP BY bucket ORDER BY bucket ASC`
+        )
+        .all(bucketMs, bucketMs, id)
+      if (rows.length > 0) {
+        const countMap = new Map(rows.map((r) => [r.bucket, r.count]))
+        const firstBucket = rows[0].bucket
+        const lastBucket = rows[rows.length - 1].bucket
+        let bucket = firstBucket
+        let guard = 0
+        while (bucket <= lastBucket && guard < 60) {
+          timeline.push({ start: bucket, count: countMap.get(bucket) || 0 })
+          bucket += bucketMs
+          guard++
+        }
+      }
+    }
     res.setHeader("Cache-Control", "no-store")
     return res.json({
       survey: { ...surveySummary(row), questionCount: questions.length },
@@ -624,6 +655,7 @@ router.get("/surveys/:id/stats", requireAuth, (req, res) => {
         avgDurationMs: agg.avg_duration === null ? null : Math.round(agg.avg_duration),
         firstAt: agg.first_at,
         lastAt: agg.last_at,
+        timeline,
       },
       questions: questionStats,
     })
@@ -644,7 +676,12 @@ router.get("/surveys/:id/questions/:questionId/text", requireAuth, (req, res) =>
       .get(questionId, id)
     if (!question) throw new HttpError(404, "题目不存在", "NOT_FOUND")
     if (question.type !== "text" && question.type !== "textarea") {
-      throw new HttpError(400, "该题目不是填空题/问答题", "BAD_REQUEST")
+      const hasOtherInput = db
+        .prepare("SELECT 1 FROM options WHERE question_id = ? AND allow_input = 1 LIMIT 1")
+        .get(questionId)
+      if (!hasOtherInput) {
+        throw new HttpError(400, "该题目没有可查看的文本内容", "BAD_REQUEST")
+      }
     }
     const { page, pageSize, offset } = parsePagination(req.query, 10, 50)
     const rawQ = typeof req.query.q === "string" ? req.query.q : ""
@@ -757,7 +794,7 @@ router.get("/surveys/:id/responses/:voteId", requireAuth, (req, res) => {
           answered: optionIds.length > 0,
           optionIds,
           labels,
-          text: null,
+          text: a && typeof a.text_value === "string" ? a.text_value : null,
         }
       }
       const text = a && typeof a.text_value === "string" ? a.text_value : null
@@ -901,7 +938,9 @@ router.get("/surveys/:id/export", requireAuth, exportLimiter, async (req, res) =
               ids = []
             }
             const map = optionMaps[qi]
-            cells.push(ids.map((oid) => map.get(oid) || "").filter(Boolean).join(" | "))
+            const parts = ids.map((oid) => map.get(oid) || "").filter(Boolean)
+            if (a.text_value) parts.push(`其他：${a.text_value}`)
+            cells.push(parts.join(" | "))
           } else {
             cells.push(a.text_value || "")
           }
@@ -949,6 +988,7 @@ router.get("/surveys/:id/export", requireAuth, exportLimiter, async (req, res) =
             type: q.type,
             optionIds: ids,
             labels: ids.map((oid) => map.get(oid) || "").filter(Boolean),
+            otherText: a && typeof a.text_value === "string" ? a.text_value : null,
           }
         }
         return {

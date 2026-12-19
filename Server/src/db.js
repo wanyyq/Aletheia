@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS options (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
   position INTEGER NOT NULL,
-  label TEXT NOT NULL
+  label TEXT NOT NULL,
+  allow_input INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_options_question ON options(question_id, position);
 
@@ -139,10 +140,11 @@ function ensureColumn(table, column, definition) {
 ensureColumn("temp_accounts", "lookup_key", "TEXT")
 ensureColumn("admin_sessions", "credential_version", "TEXT")
 ensureColumn("challenges", "ip_hash", "TEXT NOT NULL DEFAULT ''")
+ensureColumn("options", "allow_input", "INTEGER NOT NULL DEFAULT 0")
 db.exec("CREATE INDEX IF NOT EXISTS idx_temp_lookup ON temp_accounts(lookup_key)")
 db.exec("CREATE INDEX IF NOT EXISTS idx_challenges_ip ON challenges(ip_hash, expires_at)")
 
-db.pragma("user_version = 2")
+db.pragma("user_version = 3")
 
 export function cleanupExpired(now = Date.now()) {
   db.prepare("DELETE FROM challenges WHERE expires_at < ?").run(now)

@@ -47,6 +47,7 @@ import { cn } from "@/lib/utils"
 interface EditorOption {
   key: string
   label: string
+  allowInput: boolean
 }
 
 interface EditorQuestion {
@@ -85,8 +86,8 @@ function blankQuestion(type: QuestionType): EditorQuestion {
     options:
       type === "single" || type === "multiple"
         ? [
-            { key: nextKey(), label: "" },
-            { key: nextKey(), label: "" },
+            { key: nextKey(), label: "", allowInput: false },
+            { key: nextKey(), label: "", allowInput: false },
           ]
         : [],
   }
@@ -172,7 +173,11 @@ export function SurveyEditorPage() {
             required: q.required,
             maxSelections: q.maxSelections ? String(q.maxSelections) : "",
             placeholder: q.placeholder,
-            options: q.options.map((o) => ({ key: nextKey(), label: o.label })),
+            options: q.options.map((o) => ({
+              key: nextKey(),
+              label: o.label,
+              allowInput: o.allowInput === true,
+            })),
           }))
         )
         setDirty(false)
@@ -215,8 +220,8 @@ export function SurveyEditorPage() {
             q.options.length >= 2
               ? q.options
               : [
-                  { key: nextKey(), label: "" },
-                  { key: nextKey(), label: "" },
+                  { key: nextKey(), label: "", allowInput: false },
+                  { key: nextKey(), label: "", allowInput: false },
                 ]
           return {
             ...q,
@@ -255,7 +260,26 @@ export function SurveyEditorPage() {
   const addOption = (index: number) => {
     setQuestions((prev) =>
       prev.map((q, i) =>
-        i === index ? { ...q, options: [...q.options, { key: nextKey(), label: "" }] } : q
+        i === index
+          ? { ...q, options: [...q.options, { key: nextKey(), label: "", allowInput: false }] }
+          : q
+      )
+    )
+    markDirty()
+  }
+
+  const toggleOtherOption = (index: number, optionKey: string) => {
+    setQuestions((prev) =>
+      prev.map((q, i) =>
+        i === index
+          ? {
+              ...q,
+              options: q.options.map((o) => ({
+                ...o,
+                allowInput: o.key === optionKey ? !o.allowInput : false,
+              })),
+            }
+          : q
       )
     )
     markDirty()
@@ -328,8 +352,17 @@ export function SurveyEditorPage() {
 
         let optionLabels: string[] = []
         let maxSelectionsNum: number | null = null
+        let otherOptionIndex: number | null = null
         if (q.type === "single" || q.type === "multiple") {
           optionLabels = q.options.map((o) => o.label.trim())
+          const allowIndexes = q.options
+            .map((o, oi) => (o.allowInput ? oi : -1))
+            .filter((oi) => oi >= 0)
+          if (allowIndexes.length > 1) {
+            errors.push(`${n}：最多只能设置一个可填写的“其他”选项`)
+          } else if (allowIndexes.length === 1) {
+            otherOptionIndex = allowIndexes[0]
+          }
           if (optionLabels.length < 2 || optionLabels.length > 20) {
             errors.push(`${n}：选项数量必须在 2 到 20 之间`)
           }
@@ -363,6 +396,7 @@ export function SurveyEditorPage() {
           maxSelections: maxSelectionsNum,
           placeholder: q.placeholder.trim(),
           options: optionLabels,
+          otherOptionIndex,
         })
       })
 
@@ -917,6 +951,19 @@ export function SurveyEditorPage() {
                                   onChange={(e) => updateOption(qi, opt.key, e.target.value)}
                                   placeholder={`选项 ${oi + 1}`}
                                 />
+                                <button
+                                  type="button"
+                                  onClick={() => toggleOtherOption(qi, opt.key)}
+                                  className={cn(
+                                    "shrink-0 rounded-md border px-2 py-1 text-[11px] font-medium transition-all duration-200 ease-out",
+                                    opt.allowInput
+                                      ? "border-primary/30 bg-primary/10 text-primary"
+                                      : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground"
+                                  )}
+                                  title="选中该项时可让填写者输入具体内容"
+                                >
+                                  {opt.allowInput ? "其他可填" : "设为其他"}
+                                </button>
                                 <Button
                                   variant="ghost"
                                   size="icon-sm"
@@ -962,6 +1009,9 @@ export function SurveyEditorPage() {
                               </div>
                             ) : null}
                           </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            点击选项后的“设为其他”可让填写者选中该选项时输入具体内容（必填），每题最多一个。
+                          </p>
                         </div>
                       ) : (
                         <div className="flex flex-col gap-1.5">
