@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 import {
   BarChart3,
+  Database,
   ListChecks,
   LogOut,
   Moon,
@@ -64,6 +65,10 @@ export function AppShell() {
             <NavLink to="/surveys/new" className={navClass}>
               <Plus className="size-4" />
               新建问卷
+            </NavLink>
+            <NavLink to="/data" className={navClass}>
+              <Database className="size-4" />
+              数据管理
             </NavLink>
           </>
         ) : (
@@ -137,6 +142,14 @@ export function AppShell() {
                     aria-label="新建问卷"
                   >
                     <Plus className="size-4" />
+                  </Button>
+                  <Button
+                    variant={location.pathname === "/data" ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    onPress={() => navigate("/data")}
+                    aria-label="数据管理"
+                  >
+                    <Database className="size-4" />
                   </Button>
                 </>
               ) : (

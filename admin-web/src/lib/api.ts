@@ -268,6 +268,100 @@ export interface TempAccount {
   status: "active" | "expired" | "revoked"
 }
 
+export interface BackupFile {
+  name: string
+  size: number
+  createdAt: number
+}
+
+export interface DataCounts {
+  surveys: number
+  questions: number
+  options: number
+  votes: number
+  answers: number
+  tempAccounts: number
+  sessions: number
+  challenges: number
+  passes: number
+}
+
+export interface DataSurveyRow extends Survey {
+  questionCount: number
+  voteCount: number
+  answerCount: number
+  firstAt: number | null
+  lastAt: number | null
+}
+
+export interface DataOverview {
+  database: {
+    path: string
+    sizeBytes: number
+    walSizeBytes: number
+    backupsDir: string
+    counts: DataCounts
+  }
+  backups: BackupFile[]
+  surveys: DataSurveyRow[]
+}
+
+async function downloadFromPath(path: string, fallbackName: string, timeoutMs = 120_000) {
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      method: "GET",
+      credentials: basePrefix ? "include" : "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+    })
+    if (!res.ok) {
+      let message = `下载失败（${res.status}）`
+      try {
+        const data = (await res.json()) as { error?: string }
+        if (data.error) message = data.error
+      } catch {
+        message = `下载失败（${res.status}）`
+      }
+      if (res.status === 401) {
+        window.dispatchEvent(new Event("aletheia:unauthorized"))
+      }
+      throw new ApiError(message, res.status, "DOWNLOAD_FAILED")
+    }
+    const blob = await res.blob()
+    const disposition = res.headers.get("Content-Disposition") || ""
+    let filename = fallbackName
+    const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
+    const plain = /filename="?([^";]+)"?/i.exec(disposition)
+    if (encoded?.[1]) {
+      try {
+        filename = decodeURIComponent(encoded[1])
+      } catch {
+        // keep fallback name
+      }
+    } else if (plain?.[1]) {
+      filename = plain[1]
+    }
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000)
+  } catch (err) {
+    if (err instanceof ApiError) throw err
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new ApiError("下载请求超时，请稍后重试", 0, "TIMEOUT")
+    }
+    throw new ApiError("下载请求失败，请检查网络", 0, "NETWORK_ERROR")
+  } finally {
+    window.clearTimeout(timeout)
+  }
+}
+
 export const api = {
   login(mode: "admin" | "temp", username: string, password: string) {
     return request<MeResponse>("/login", {
@@ -449,5 +543,30 @@ export const api = {
   },
   deleteTempAccount(accountId: number) {
     return request<{ ok: boolean }>(`/temp-accounts/${accountId}`, { method: "DELETE" })
+  },
+  getDataOverview() {
+    return request<DataOverview>("/data/overview")
+  },
+  listBackups() {
+    return request<{ backups: BackupFile[]; dir: string }>("/data/backups")
+  },
+  createBackup() {
+    return request<{ backup: BackupFile }>("/data/backups", { method: "POST" })
+  },
+  deleteBackup(name: string) {
+    return request<{ ok: boolean; name: string }>(`/data/backups/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    })
+  },
+  downloadBackup(name: string) {
+    return downloadFromPath(`/data/backups/${encodeURIComponent(name)}`, name, 300_000)
+  },
+  exportAllData() {
+    return downloadFromPath("/data/export?format=json", "aletheia-full-export.json", 300_000)
+  },
+  clearSurveyResponses(id: number) {
+    return request<{ ok: boolean; deleted: number }>(`/data/surveys/${id}/clear-responses`, {
+      method: "POST",
+    })
   },
 }

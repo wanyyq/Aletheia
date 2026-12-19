@@ -1,7 +1,10 @@
 import { randomInt } from "node:crypto"
 import { once } from "node:events"
+import Database from "better-sqlite3"
+import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs"
+import { join } from "node:path"
 import express from "express"
-import { config } from "../config.js"
+import { config, rootDir } from "../config.js"
 import { db } from "../db.js"
 import {
   buildSessionCookie,
@@ -161,6 +164,309 @@ function validationError(res, errors) {
     details: errors,
   })
 }
+
+const BACKUP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.db$/
+
+function backupsDir() {
+  return join(rootDir, "backups")
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0")
+}
+
+function backupTimestamp(date = new Date()) {
+  return (
+    `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}-` +
+    `${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`
+  )
+}
+
+function nextBackupName() {
+  const dir = backupsDir()
+  const base = `aletheia-${backupTimestamp()}`
+  let name = `${base}.db`
+  let suffix = 2
+  while (existsSync(join(dir, name))) {
+    name = `${base}-${suffix}.db`
+    suffix++
+  }
+  return name
+}
+
+function listBackupFiles() {
+  const dir = backupsDir()
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((name) => BACKUP_NAME_RE.test(name) && !name.includes(".."))
+    .map((name) => {
+      try {
+        const stat = statSync(join(dir, name))
+        if (!stat.isFile()) return null
+        return { name, size: stat.size, createdAt: stat.mtimeMs }
+      } catch {
+        return null
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.createdAt - a.createdAt)
+}
+
+function resolveBackupFile(rawName) {
+  const name = typeof rawName === "string" ? rawName : ""
+  if (!BACKUP_NAME_RE.test(name) || name.includes("..")) {
+    throw new HttpError(400, "备份文件名无效", "INVALID_NAME")
+  }
+  const filePath = join(backupsDir(), name)
+  if (!existsSync(filePath)) throw new HttpError(404, "备份文件不存在", "NOT_FOUND")
+  return { name, filePath }
+}
+
+async function createBackupFile() {
+  const dir = backupsDir()
+  mkdirSync(dir, { recursive: true })
+  const name = nextBackupName()
+  const destination = join(dir, name)
+  try {
+    await db.backup(destination)
+    const verify = new Database(destination, { readonly: true })
+    try {
+      const integrity = verify.prepare("PRAGMA integrity_check").pluck().get()
+      if (integrity !== "ok") {
+        throw new Error(`备份完整性检查失败：${String(integrity)}`)
+      }
+    } finally {
+      verify.close()
+    }
+    const stat = statSync(destination)
+    return { name, size: stat.size, createdAt: stat.mtimeMs }
+  } catch (err) {
+    try {
+      unlinkSync(destination)
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err
+  }
+}
+
+router.get("/data/overview", requireAuth, requireAdmin, (req, res) => {
+  try {
+    const count = (table) => db.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get()
+    const counts = {
+      surveys: count("surveys"),
+      questions: count("questions"),
+      options: count("options"),
+      votes: count("votes"),
+      answers: count("vote_answers"),
+      tempAccounts: count("temp_accounts"),
+      sessions: count("admin_sessions"),
+      challenges: count("challenges"),
+      passes: count("passes"),
+    }
+    const surveys = db
+      .prepare(
+        `SELECT s.*,
+                (SELECT COUNT(*) FROM questions q WHERE q.survey_id = s.id) AS question_count,
+                (SELECT COUNT(*) FROM votes v WHERE v.survey_id = s.id) AS vote_count,
+                (SELECT COUNT(*) FROM vote_answers va
+                 JOIN votes v ON v.id = va.vote_id WHERE v.survey_id = s.id) AS answer_count,
+                (SELECT MIN(created_at) FROM votes v WHERE v.survey_id = s.id) AS first_at,
+                (SELECT MAX(created_at) FROM votes v WHERE v.survey_id = s.id) AS last_at
+         FROM surveys s
+         ORDER BY s.created_at DESC, s.id DESC`
+      )
+      .all()
+      .map((row) => ({
+        ...surveySummary(row),
+        questionCount: row.question_count,
+        voteCount: row.vote_count,
+        answerCount: row.answer_count,
+        firstAt: row.first_at,
+        lastAt: row.last_at,
+      }))
+    let sizeBytes = 0
+    let walSizeBytes = 0
+    try {
+      sizeBytes = statSync(config.dbPath).size
+    } catch {
+      // ignore missing db file
+    }
+    try {
+      walSizeBytes = statSync(`${config.dbPath}-wal`).size
+    } catch {
+      // ignore missing wal file
+    }
+    res.setHeader("Cache-Control", "no-store")
+    return res.json({
+      database: {
+        path: config.dbPath,
+        sizeBytes,
+        walSizeBytes,
+        backupsDir: backupsDir(),
+        counts,
+      },
+      backups: listBackupFiles(),
+      surveys,
+    })
+  } catch (err) {
+    return errorToResponseSafe(res, err)
+  }
+})
+
+router.get("/data/backups", requireAuth, requireAdmin, (req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store")
+    return res.json({ backups: listBackupFiles(), dir: backupsDir() })
+  } catch (err) {
+    return errorToResponseSafe(res, err)
+  }
+})
+
+router.post("/data/backups", requireAuth, requireCsrf, requireAdmin, async (req, res) => {
+  try {
+    const backup = await createBackupFile()
+    res.status(201)
+    return res.json({ backup })
+  } catch (err) {
+    return errorToResponseSafe(res, err)
+  }
+})
+
+router.get("/data/backups/:name", requireAuth, requireAdmin, (req, res) => {
+  try {
+    const { name, filePath } = resolveBackupFile(req.params.name)
+    res.setHeader("Cache-Control", "no-store")
+    res.setHeader("X-Content-Type-Options", "nosniff")
+    return res.download(filePath, name)
+  } catch (err) {
+    return errorToResponseSafe(res, err)
+  }
+})
+
+router.delete("/data/backups/:name", requireAuth, requireCsrf, requireAdmin, (req, res) => {
+  try {
+    const { name, filePath } = resolveBackupFile(req.params.name)
+    unlinkSync(filePath)
+    return res.json({ ok: true, name })
+  } catch (err) {
+    return errorToResponseSafe(res, err)
+  }
+})
+
+router.get("/data/export", requireAuth, requireAdmin, exportLimiter, async (req, res) => {
+  try {
+    const format = String(req.query.format || "json").toLowerCase()
+    if (format !== "json") {
+      throw new HttpError(400, "全量导出仅支持 json 格式", "BAD_REQUEST")
+    }
+    const surveys = db.prepare("SELECT * FROM surveys ORDER BY id ASC").all()
+    const now = new Date()
+    const stamp = backupTimestamp(now)
+    res.setHeader("Cache-Control", "no-store")
+    res.setHeader("X-Content-Type-Options", "nosniff")
+    res.setHeader("Content-Type", "application/json; charset=utf-8")
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="aletheia-full-export-${stamp}.json"`
+    )
+    res.write(
+      `{"format":"aletheia-data-export","version":1,"exportedAt":${JSON.stringify(now.toISOString())},"surveys":[`
+    )
+    let firstSurvey = true
+    for (const row of surveys) {
+      const questions = loadQuestions(row.id)
+      const metaObj = {
+        ...surveySummary(row),
+        questionCount: questions.length,
+        questions: questions.map((q) => ({
+          id: q.id,
+          position: q.position,
+          type: q.type,
+          title: q.title,
+          description: q.description,
+          required: q.required,
+          maxSelections: q.maxSelections,
+          placeholder: q.placeholder,
+          options: q.options.map((o, oi) => ({
+            id: o.id,
+            position: o.position ?? oi,
+            label: o.label,
+            allowInput: o.allowInput,
+          })),
+        })),
+      }
+      const metaJson = JSON.stringify(metaObj)
+      const prefix = (firstSurvey ? "" : ",") + metaJson.slice(0, -1) + ',"responses":['
+      firstSurvey = false
+      if (!res.write(prefix)) await once(res, "drain")
+      let firstResponse = true
+      await forEachVoteBatch(row.id, async (vote, answerRows) => {
+        const answers = answerRows.map((a) => {
+          let optionIds = null
+          if (a.option_ids !== null && a.option_ids !== undefined) {
+            try {
+              const parsed = JSON.parse(a.option_ids)
+              if (Array.isArray(parsed)) optionIds = parsed
+            } catch {
+              optionIds = []
+            }
+          }
+          return {
+            questionId: a.question_id,
+            optionIds,
+            textValue: a.text_value === undefined ? null : a.text_value,
+          }
+        })
+        const item = {
+          id: vote.id,
+          createdAt: vote.created_at,
+          durationMs: vote.duration_ms,
+          answers,
+        }
+        const chunk = (firstResponse ? "" : ",") + JSON.stringify(item)
+        firstResponse = false
+        if (!res.write(chunk)) await once(res, "drain")
+      })
+      res.write("]}")
+    }
+    res.end("]}")
+  } catch (err) {
+    if (res.headersSent) {
+      try {
+        res.destroy(err)
+      } catch {
+        // ignore
+      }
+      return
+    }
+    errorToResponseSafe(res, err)
+  }
+})
+
+router.post("/data/surveys/:id/clear-responses", requireAuth, requireCsrf, requireAdmin, (req, res) => {
+  try {
+    const id = parseId(req.params.id)
+    const row = getSurveyById(id)
+    if (!row) throw new HttpError(404, "问卷不存在", "NOT_FOUND")
+    const voteCount = db
+      .prepare("SELECT COUNT(*) AS count FROM votes WHERE survey_id = ?")
+      .get(id).count
+    const tx = db.transaction(() => {
+      db.prepare("DELETE FROM votes WHERE survey_id = ?").run(id)
+      db.prepare("DELETE FROM passes WHERE survey_id = ?").run(id)
+      db.prepare("DELETE FROM challenges WHERE survey_id = ?").run(id)
+      db.prepare("UPDATE surveys SET response_count = 0, updated_at = ? WHERE id = ?").run(
+        Date.now(),
+        id
+      )
+    })
+    tx()
+    return res.json({ ok: true, deleted: voteCount })
+  } catch (err) {
+    return errorToResponseSafe(res, err)
+  }
+})
 
 router.post("/login", loginLimiter, loginGlobalLimiter, requireJson, async (req, res) => {
   try {

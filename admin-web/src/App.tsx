@@ -5,6 +5,7 @@ import { AppShell } from "@/components/app-shell"
 import { ToastProvider } from "@/components/toast"
 import { ThemeProvider } from "@/components/theme-provider"
 import { AuthProvider, useAuth } from "@/lib/auth"
+import { DataManagerPage } from "@/pages/DataManagerPage"
 import { LoginPage } from "@/pages/LoginPage"
 import { SurveyEditorPage } from "@/pages/SurveyEditorPage"
 import { SurveyStatsPage } from "@/pages/SurveyStatsPage"
@@ -80,6 +81,14 @@ export function App() {
           element={
             <RequireAdmin>
               <TempAccountsPage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="data"
+          element={
+            <RequireAdmin>
+              <DataManagerPage />
             </RequireAdmin>
           }
         />
