@@ -1,0 +1,11 @@
+{
+  "name": "aletheia-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Aletheia lightweight voter frontend (static HTML/CSS/JS)",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

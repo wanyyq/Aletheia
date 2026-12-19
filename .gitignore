@@ -1,0 +1,34 @@
+# dependencies
+node_modules/
+
+# environment / secrets
+.env
+.env.*
+!.env.example
+
+# runtime data & databases
+Server/.env
+Server/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+
+# build outputs
+admin-web/dist/
+admin-web/dist-ssr/
+
+# logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# editors / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.sw?
